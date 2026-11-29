@@ -37,7 +37,7 @@ set(MASSMODEL_SRC massmodel.cc massmodel_dist.cc embedded.cc
   isothermal.cc realize_model.cc GenPoly.cc mestel.cc massmodel1d.cc
   toomre.cc exponential.cc)
 
-set(ORBIT_SRC orbit.cc orbit_trans.cc FindOrb.cc)
+set(ORBIT_SRC orbit.cc orbit_trans.cc FindOrb.cc orbit1d.cc)
 
 set(BIORTH_SRC biorth_wake.cc biorth.cc biorth2d.cc biorth_grid.cc
   sbessz.cc ultra.cc bessz.cc sphereSL.cc biorth1d.cc Coefs.cc

@@ -167,7 +167,8 @@ void OneDOrbit::compute_freq(void)
   }
 
   freq = 0.5*M_PI/(ansf*zmax*dt);
-  action = 4.0*ansi*zmax*dt;
+  // Canonical action J = (1/2pi) oint v dz  [2026-11-29: was oint v dz]
+  action = 4.0*ansi*zmax*dt/(2.0*M_PI);
 
   freq_defined = true;
   action_defined = true;
