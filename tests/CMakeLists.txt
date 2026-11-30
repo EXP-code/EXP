@@ -138,7 +138,7 @@ if(ENABLE_NBODY)
 
     # Makes some cube ICs using utils/ICs/cubeics
     add_test(NAME makeCubeICTest
-      COMMAND ${EXP_MPI_LAUNCH} ${CMAKE_BINARY_DIR}/utils/ICs/cubeics -N 4000 -z -d 2,2,2
+      COMMAND ${CMAKE_BINARY_DIR}/utils/ICs/cubeics -N 4000 -z -d 2,2,2
       WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/Cube)
 
     # Runs those ICs using exp
