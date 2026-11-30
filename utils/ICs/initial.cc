@@ -1113,44 +1113,25 @@ main(int ac, char **av)
     if (myid==0) std::cout << "done" << std::endl;
   }
 
+  std::array<double, 3> position_origin = {X0, Y0, Z0};
+  std::array<double, 3> velocity_origin = {U0, V0, W0};
   std::ifstream center(centerfile);
-  if (center) {
-
-    bool ok = true;
-
-    center >> X0;
-    if (center.fail()) ok = false;
-
-    center >> Y0;
-    if (center.fail()) ok = false;
-
-    center >> Z0;
-    if (center.fail()) ok = false;
-
-    if (ok) {
-      diskhalo->set_pos_origin(X0, Y0, Z0);
-      if (myid==0) std::cout << "Using position origin: "
-			     << X0 << ", " << Y0 << ", " << Z0 << std::endl;
-    }
-
-    center >> U0;
-    if (center.fail()) ok = false;
-
-    center >> V0;
-    if (center.fail()) ok = false;
-
-    center >> W0;
-    if (center.fail()) ok = false;
-
-    if (ok) {
-      diskhalo->set_vel_origin(U0, V0, W0);
-      if (myid==0) std::cout << "Using velocity origin: "
-			     << U0 << ", " << V0 << ", " << W0 << std::endl;
-    }
+  std::array<double, 3> origin;
+  if (center >> origin[0] >> origin[1] >> origin[2]) {
+    position_origin = origin;
+    if (center >> origin[0] >> origin[1] >> origin[2])
+      velocity_origin = origin;
   }
 
-                                // Make zero center of mass and
-                                // center of velocity
+  diskhalo->set_pos_origin(position_origin[0], position_origin[1], position_origin[2]);
+  diskhalo->set_vel_origin(velocity_origin[0], velocity_origin[1], velocity_origin[2]);
+  if (myid == 0) {
+    std::cout << "Using position origin: " << position_origin[0] << ", "
+              << position_origin[1] << ", " << position_origin[2] << std::endl;
+    std::cout << "Using velocity origin: " << velocity_origin[0] << ", "
+              << velocity_origin[1] << ", " << velocity_origin[2] << std::endl;
+  }
+
   diskhalo->zero_com(zeropos);
   diskhalo->zero_cov(zerovel);
 
@@ -1529,7 +1510,7 @@ main(int ac, char **av)
   if (not evolved) {
     if (myid==0) std::cout << "Writing phase space file for halo . . . " << std::flush;
     if (hdf5_output)
-      EXP::ParticleHDF5::gather_and_write(hbods + ".h5", EXP::ParticleHDF5::records(hparticles), 0, 0, hdf5_filter, hdf5_double);
+      EXP::ParticleHDF5::gather_and_write(hbods + ".h5", EXP::ParticleHDF5::records(hparticles, position_origin, velocity_origin), 0, 0, hdf5_filter, hdf5_double);
     else
       diskhalo->write_file(out_halo, hparticles);
     if (myid==0) std::cout << "done" << std::endl;
@@ -1538,7 +1519,7 @@ main(int ac, char **av)
 
   if (myid==0) std::cout << "Writing phase space file for disk . . . " << std::flush;
   if (hdf5_output)
-    EXP::ParticleHDF5::gather_and_write(dbods + ".h5", EXP::ParticleHDF5::records(dparticles), 0, 0, hdf5_filter, hdf5_double);
+    EXP::ParticleHDF5::gather_and_write(dbods + ".h5", EXP::ParticleHDF5::records(dparticles, position_origin, velocity_origin), 0, 0, hdf5_filter, hdf5_double);
   else
     diskhalo->write_file(out_disk, dparticles);
   if (myid==0) std::cout << "done" << std::endl;
@@ -1861,13 +1842,17 @@ main(int ac, char **av)
       gmass = gmass0*exp(-R*(1.0/Scale_Length - 1.0/gscal_length)) *
 	mmax*gscal_length*gscal_length/(mfac*Scale_Length*Scale_Length);
 
+      // Gas gets the user-specified origin without stellar or halo recentering.
+      const std::array<double, 7> gas_record = {
+        gmass, x + position_origin[0], y + position_origin[1], z + position_origin[2],
+        u + velocity_origin[0], v + velocity_origin[1], w + velocity_origin[2]
+      };
       if (hdf5_output) {
-	gas_particles.push_back({gmass, R*cos(phi), R*sin(phi), z, u, v, w});
+        gas_particles.push_back(gas_record);
       } else {
-	outps << setw(18) << gmass << setw(18) << R*cos(phi) << setw(18) << R*sin(phi)
-	      << setw(18) << z << setw(18) << u << setw(18) << v << setw(18) << w;
-	for (int k=0; k<ngparam; k++) outps << setw(18) << 0.0;
-	outps << endl;
+        for (double value : gas_record) outps << setw(18) << value;
+        for (int k=0; k<ngparam; k++) outps << setw(18) << 0.0;
+        outps << endl;
       }
 
       if (expandd)

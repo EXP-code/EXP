@@ -31,16 +31,20 @@ namespace EXP
   namespace ParticleHDF5
   {
 
-    //! Collects the mass, position, and velocity of from an EXP
-    //! Particle container into a vector of 7-element arrays.
+    //! Pack particle records with the requested output origin.
     template <typename Particles>
-    inline std::vector<std::array<double, 7>> records(const Particles& particles)
+    inline std::vector<std::array<double, 7>>
+    records(const Particles& particles,
+            const std::array<double, 3>& position_origin,
+            const std::array<double, 3>& velocity_origin)
     {
       std::vector<std::array<double, 7>> result;
       result.reserve(particles.size());
       for (const auto& p : particles)
-	result.push_back({p.mass, p.pos[0], p.pos[1], p.pos[2],
-	    p.vel[0], p.vel[1], p.vel[2]});
+        result.push_back({p.mass,
+                          p.pos[0] + position_origin[0], p.pos[1] + position_origin[1],
+                          p.pos[2] + position_origin[2], p.vel[0] + velocity_origin[0],
+                          p.vel[1] + velocity_origin[1], p.vel[2] + velocity_origin[2]});
       return result;
     }
 
