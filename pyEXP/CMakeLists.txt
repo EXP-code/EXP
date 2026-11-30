@@ -1,5 +1,3 @@
-find_package (Python3 COMPONENTS Interpreter Development)
-
 # Default build environment
 #
 set(common_LINKLIB OpenMP::OpenMP_CXX MPI::MPI_CXX yaml-cpp
@@ -52,4 +50,3 @@ install(TARGETS pyEXP
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages"
   ARCHIVE DESTINATION "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages")
-
