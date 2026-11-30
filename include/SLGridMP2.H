@@ -2,6 +2,7 @@
 #define _SLGridMP_h
 
 #include <math.h>
+#include <array>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -319,7 +320,7 @@ private:
   std::string slab_cache_name;
 
   //! Cache versioning
-  inline static const std::string Version = "1.0";
+  inline static const std::string Version = "1.1";	// 1.1: sledge_tol, profile, Lx/Ly
 
   int mpi_myid, mpi_numprocs;
   int mpi_bufsz;
@@ -440,6 +441,10 @@ public:
 
   //! Potential offset, default=1.0e-5
   static double ZEND;
+
+  //! sledge tolerances used for the eigenfunction tables (stored in,
+  //! and validated against, the HDF5 cache; schema shared with Orbit)
+  static std::array<double, 6> sledge_tol;
 
 
   //! Constructor

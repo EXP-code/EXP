@@ -1846,6 +1846,8 @@ double SLGridSlab::H     = 0.1;	// Scale height
 double SLGridSlab::L     = 1.0;	// Periodic box size
 double SLGridSlab::ZBEG  = 0.0;	// Offset on from origin
 double SLGridSlab::ZEND  = 0.0;	// Offset on potential zero
+std::array<double, 6> SLGridSlab::sledge_tol =
+  {1.0e-6, 1.0e-7, 1.0e-6, 1.0e-7, 1.0e-6, 1.0e-7};
 
 static double KKZ;
 
@@ -2342,7 +2344,7 @@ bool SLGridSlab::ReadH5Cache(void)
     auto checkDbl = [&h5file](double value, std::string name)
     {
       double v; HighFive::Attribute vv = h5file.getAttribute(name); vv.read(v);
-      if (fabs(value - v) < 1.0e-16) return true;
+      if (fabs(value - v) <= 1.0e-14*std::max(1.0, fabs(value))) return true;
       if (myid==0)
 	std::cout << "---- SLGridSlab::ReadH5Cache: "
 		  << "parameter " << name << ": wanted " << value
@@ -2382,18 +2384,36 @@ bool SLGridSlab::ReadH5Cache(void)
       return false;
     }
 
-    // Parameter check
+    // Parameter check (Version 1.1 schema, shared with Orbit's SLGridMP).
+    // The weight model is identified by its canonical profile ID and
+    // scale, so that caches written by Orbit for an equivalent model
+    // are accepted; the raw H matters only for nonlinear maps.
     //
-    if (not checkStr(cmap,     "cmap"))      return false;
-    if (not checkStr(type,     "type"))      return false;
-    if (not checkInt(numk,     "numk"))      return false;
-    if (not checkInt(nmax,     "nmax"))      return false;
-    if (not checkInt(numz,     "numz"))      return false;
-    if (not checkDbl(H,        "H"))         return false;
-    if (not checkDbl(L,        "L"))         return false;
-    if (not checkDbl(zmax,     "zmax"))      return false;
-    if (not checkDbl(ZBEG,     "ZBEG"))      return false;
-    if (not checkDbl(ZEND,     "ZEND"))      return false;
+    if (not checkStr(cmap,       "cmap"))      return false;
+    if (not checkStr(slab->ID(), "profile"))   return false;
+    if (not checkDbl(H,          "Hprofile"))  return false;
+    if (cmap != "linear" and not checkDbl(H, "H")) return false;
+    if (not checkInt(numk,       "numk"))      return false;
+    if (not checkInt(nmax,       "nmax"))      return false;
+    if (not checkInt(numz,       "numz"))      return false;
+    if (not checkDbl(L,          "Lx"))        return false;
+    if (not checkDbl(L,          "Ly"))        return false;
+    if (not checkDbl(zmax,       "zmax"))      return false;
+    if (not checkDbl(ZBEG,       "ZBEG"))      return false;
+    if (not checkDbl(ZEND,       "ZEND"))      return false;
+    {
+      std::vector<double> tol;
+      h5file.getAttribute("sledge_tol").read(tol);
+      bool ok = tol.size() == sledge_tol.size();
+      for (size_t i=0; ok and i<tol.size(); i++)
+	if (fabs(tol[i] - sledge_tol[i]) > 1.0e-14*sledge_tol[i]) ok = false;
+      if (not ok) {
+	if (myid==0)
+	  std::cout << "---- SLGridSlab::ReadH5Cache: sledge tolerances differ"
+		    << std::endl;
+	return false;
+      }
+    }
 
     // Harmonic order
     //
@@ -2481,6 +2501,14 @@ void SLGridSlab::WriteH5Cache(void)
     //
     file.createAttribute<std::string> ("cmap",     HighFive::DataSpace::From(cmap)).write(cmap);
     file.createAttribute<std::string> ("type",     HighFive::DataSpace::From(type)).write(type);
+    std::string profile = slab->ID(), producer("EXP (exputil SLGridMP2 SLGridSlab)");
+    file.createAttribute<std::string> ("profile",  HighFive::DataSpace::From(profile)).write(profile);
+    file.createAttribute<std::string> ("producer", HighFive::DataSpace::From(producer)).write(producer);
+    file.createAttribute<double>      ("Hprofile", HighFive::DataSpace::From(H)).write(H);
+    file.createAttribute<double>      ("Lx",       HighFive::DataSpace::From(L)).write(L);
+    file.createAttribute<double>      ("Ly",       HighFive::DataSpace::From(L)).write(L);
+    std::vector<double> tolv(sledge_tol.begin(), sledge_tol.end());
+    file.createAttribute("sledge_tol", tolv);
     file.createAttribute<int>         ("numk",     HighFive::DataSpace::From(numk)).write(numk);
     file.createAttribute<int>         ("nmax",     HighFive::DataSpace::From(nmax)).write(nmax);
     file.createAttribute<int>         ("numz",     HighFive::DataSpace::From(numz)).write(numz);
@@ -2911,7 +2939,8 @@ void SLGridSlab::get_force(Eigen::VectorXd& vec, double x, int kx, int ky, int w
 void SLGridSlab::compute_table(struct TableSlab* table, int KX, int KY)
 {
   double cons[8]    = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ZBEG, zmax};
-  double tol[6]     = {1.0e-6, 1.0e-7, 1.0e-6,1.0e-7, 1.0e-6,1.0e-7};
+  double tol[6];
+  std::copy(sledge_tol.begin(), sledge_tol.end(), tol);
   logical type[8]   = {1, 0, 0, 0, 1, 0, 0, 0};
   logical endfin[2] = {1, 1};
   integer NUM, N;
@@ -3264,7 +3293,8 @@ void SLGridSlab::init_table(void)
 
 void SLGridSlab::compute_table_worker(void)
 {
-  double tol[6]     = {1.0e-6,1.0e-7,  1.0e-6,1.0e-7,  1.0e-6,1.0e-7};
+  double tol[6];
+  std::copy(sledge_tol.begin(), sledge_tol.end(), tol);
   logical type[8]   = {1, 0, 0, 0, 1, 0, 0, 0};
   logical endfin[2] = {1, 1};
   double cons[8];
