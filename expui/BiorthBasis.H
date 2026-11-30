@@ -1,6 +1,7 @@
 #ifndef _BiorthBasis_H
 #define _BiorthBasis_H
 
+#include <optional>
 #include <functional>
 #include <tuple>
 #include <map>
@@ -985,8 +986,11 @@ namespace BasisClasses
     double rcylmin, rcylmax, acyl, hcyl, bias;
     bool expcond, logarithmic, density, EVEN_M, sech2 = true;
     
-    int  H5compress = 0;
-    bool H5shuffle  = false;
+    //! Basis-cache compression.  Only set when given in the YAML
+    //! config; otherwise the EmpCylSL defaults (as used by EXP and
+    //! gendisk) are left untouched.
+    std::optional<int>  H5compress;
+    std::optional<bool> H5shuffle;
 
     std::vector<Eigen::MatrixXd> potd, dpot, dpt2, dend;
     std::vector<Eigen::MatrixXd> legs, dlegs, d2legs;
