@@ -997,8 +997,12 @@ main(int argc, char **argv)
   //
   if (!hdf5_output && myid==0) {
     std::ostringstream sout;
-    sout << "cat " << OUTPS << ".* > " << OUTPS;
-    sout << "; rm " << OUTPS << ".*";
+    sout << "cat";
+    for (int rank=0; rank<numprocs; ++rank)
+      sout << " " << OUTPS << "." << rank;
+    sout << " > " << OUTPS << "; rm";
+    for (int rank=0; rank<numprocs; ++rank)
+      sout << " " << OUTPS << "." << rank;
     int ret = system(sout.str().c_str());
   }
 
