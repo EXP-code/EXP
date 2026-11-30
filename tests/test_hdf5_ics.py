@@ -83,7 +83,7 @@ def paired_slab(run, path, _model):
     np.testing.assert_allclose(read_ascii(path / "paired.txt", 16), paired,
                                rtol=2e-6, atol=1e-8)
     run(*common, "--number", "15", "--no-paired", "--double",
-        "--nauxint", "1", "--nauxfloat", "2", "--filter", "3", "--outfile", "single")
+        "--nauxint", "1", "--nauxfloat", "2", "--filter", "2", "--outfile", "single")
     single = read_hdf5(path / "single.h5", 15, float_bytes=8, aux_ints=1, aux_floats=2,
                        mass=1, compression=(None, None, True))
     require(not np.allclose(single[0, 1:] + single[1, 1:], [2, 3, 0, 0, 0, 0]),
@@ -98,6 +98,20 @@ def cube(run, path, _model):
             "cubeics positions are outside the unit cube")
     run(*common, "--ascii", "--file", "cube.txt")
     np.testing.assert_allclose(read_ascii(path / "cube.txt", 16), values, rtol=2e-6, atol=1e-8)
+    # HDF5 registered filter IDs: 2 = SHUFFLE only, 3 = FLETCHER32, 4 = SZIP
+    for fid in (2, 3, 4):
+        name = f"cube_f{fid}"
+        run(*common, "--filter", str(fid), "--file", name)
+        with h5py.File(path / f"{name}.h5", "r") as file:
+            dataset = file["particles/x"]
+            props = (dataset.compression, dataset.shuffle, dataset.fletcher32)
+            require(dataset.shape == (16,), f"{name}: incorrect shape")
+        expected = {2: [(None, True, False)], 3: [(None, False, True)],
+                    4: [("szip", False, False), (None, False, False)]}[fid]
+        require(props in expected, f"{name}: incorrect filter properties {props}")
+        opts = {"szip": ("nn", 16)}.get(props[0])
+        np.testing.assert_allclose(read_hdf5(path / f"{name}.h5", 16, mass=1,
+                                             compression=(props[0], opts, props[1])), values)
 
 
 def sphere(run, path, model):
