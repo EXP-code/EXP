@@ -15,6 +15,9 @@ import numpy as np
 
 
 PHASE_SPACE = ("m", "x", "y", "z", "u", "v", "w")
+TEST_ORIGIN = np.array([0.125, -0.25, 0.5, -0.375, 0.25, 0.125])
+ORIGIN_OPTIONS = tuple(option for axis, value in zip(PHASE_SPACE[1:], TEST_ORIGIN)
+                       for option in (f"--{axis.upper()}0", str(value)))
 CASES = ("slabics", "cubeics", "gensph", "zangics", "gendisk", "gendisk2d", "gendisk-gas")
 
 
@@ -50,6 +53,15 @@ def read_hdf5(path, count, *, float_bytes=4, aux_ints=0, aux_floats=0,
         np.testing.assert_allclose(values[:, 0].sum(dtype=np.float64), mass, rtol=3e-4,
                                    err_msg=f"{path}: incorrect total mass")
     return values
+
+
+def particle_center(values):
+    return np.average(values[:, 1:], weights=values[:, 0], axis=0)
+
+
+def check_center(values, label):
+    np.testing.assert_allclose(particle_center(values), TEST_ORIGIN, rtol=0, atol=1e-11,
+                               err_msg=f"{label}: incorrect position or velocity center")
 
 
 def read_ascii(path, count):
@@ -89,11 +101,12 @@ def cube(run, path, _model):
 
 
 def sphere(run, path, model):
-    common = ("-N", "16", "-i", str(model), "--NUMG", "100", "--SEED", "17", "--zerovel")
+    common = ("-N", "16", "-i", str(model), "--NUMG", "100", "--SEED", "17",
+              "--zeropos", "--zerovel", *ORIGIN_OPTIONS)
     run(*common, "--double", "--NI", "1", "--ND", "2", "-o", "sphere")
     values = read_hdf5(path / "sphere.h5", 16, float_bytes=8, aux_ints=1, aux_floats=2,
                        mass=1.008)
-    np.testing.assert_allclose(values[:, 0] @ values[:, 4:], 0, atol=1e-12)
+    check_center(values, "gensph")
     run(*common, "--ascii", "-o", "sphere.txt")
     np.testing.assert_allclose(read_ascii(path / "sphere.txt", 16), values,
                                rtol=2e-6, atol=1e-8)
@@ -121,27 +134,54 @@ def disk(run, path, model, *, planar=False, gas=False):
                    "--H5compress", "5", "--H5shuffle=true")
 
     if gas:
-        run(*common, "--ngas", "16", "--ngparam", "2", "--gas_mass", "0.01", "--gbods", "gas",
-            "--hbods", "halo", "--dbods", "disk")
-        read_hdf5(path / "gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01)
+        gas_options = ("--ngas", "16", "--ngparam", "2", "--gas_mass", "0.01")
+        run(*common, *gas_options, "--hbods", "halo", "--dbods", "disk", "--gbods", "gas")
+        base = read_hdf5(path / "gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01)
+        run(*common, *gas_options, *ORIGIN_OPTIONS,
+            "--hbods", "shifted-halo", "--dbods", "shifted-disk", "--gbods", "shifted-gas")
+        shifted = read_hdf5(path / "shifted-gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01)
+        np.testing.assert_allclose(shifted[:, 0], base[:, 0], rtol=0, atol=0)
+        np.testing.assert_allclose(shifted[:, 1:] - base[:, 1:],
+                                   np.broadcast_to(TEST_ORIGIN, shifted[:, 1:].shape),
+                                   rtol=0, atol=1e-11)
+        for triple in particle_center(base).reshape(2, 3):
+            require(not np.allclose(triple, 0, rtol=0, atol=1e-8),
+                    "gendisk gas was forced to have a zero position or velocity center")
         return
 
-    run(*common, "--hbods", "halo", "--dbods", "disk")
+    run(*common, *ORIGIN_OPTIONS, "--hbods", "halo", "--dbods", "disk")
     halo = read_hdf5(path / "halo.h5", count, float_bytes=8, mass=1.0079)
-    read_hdf5(path / "disk.h5", count, float_bytes=8, mass=0.05)
+    check_center(halo, "generated halo")
+    check_center(read_hdf5(path / "disk.h5", count, float_bytes=8, mass=0.05),
+                 "generated disk")
     if not planar:
         with h5py.File(path / "basis.cache", "r") as cache:
             dataset = cache["Cosine/0/0/potC"]
             require(dataset.compression == "gzip" and dataset.compression_opts == 5
                     and dataset.shuffle, "gendisk basis cache ignored compression settings")
 
-    # Feed exactly the same halo data to both native reader paths. Seventeen
-    # digits preserve float64 values through the intermediate ASCII file.
+    # Evolved-halo input is in the model frame. Undo the output shift,
+    # then feed identical coordinates to both native readers.
+    halo[:, 1:] -= TEST_ORIGIN
+    local_halo = path / "local-halo.h5"
+    shutil.copyfile(path / "halo.h5", local_halo)
+    with h5py.File(local_halo, "r+") as file:
+        for i, name in enumerate(PHASE_SPACE[1:], 1):
+            file["particles"][name][:] = halo[:, i]
     np.savetxt(path / "halo.txt", halo, fmt="%.17g", header=f"{count} 0 0", comments="")
-    run(*common, "--evolved", "--hbods", "halo", "--dbods", "from-hdf5")
-    run(*common, "--evolved", "--hbods", "halo.txt", "--dbods", "from-ascii")
+
+    # A complete center file overrides conflicting command-line origins.
+    centerfile = path / "center.txt"
+    np.savetxt(centerfile, TEST_ORIGIN.reshape(2, 3), fmt="%.17g")
+    zero_options = tuple("0" if i % 2 else option for i, option in enumerate(ORIGIN_OPTIONS))
+    run(*common, *zero_options, "--centerfile", str(centerfile),
+        "--evolved", "--hbods", "local-halo", "--dbods", "from-hdf5")
+    run(*common, *ORIGIN_OPTIONS, "--evolved", "--hbods", "halo.txt", "--dbods", "from-ascii")
     from_hdf5 = read_hdf5(path / "from-hdf5.h5", count, float_bytes=8, mass=0.05)
     from_ascii = read_hdf5(path / "from-ascii.h5", count, float_bytes=8, mass=0.05)
+    for values in (from_hdf5, from_ascii):
+        check_center(values, "evolved disk")
+        values[:, 1:] -= TEST_ORIGIN
     if planar:
         # The planar generator produced different particle draws across runs
         # with the same seed. Compare the sampled distributions.
