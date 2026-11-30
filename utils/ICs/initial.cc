@@ -406,6 +406,7 @@ main(int ac, char **av)
   double       Hratio, scale_height, scale_length, scale_lenfkN;
   double       disk_mass, gas_mass, gscal_length, ToomreQ, Temp, Tmin;
   bool         const_height, images, multi, basis, zeropos, zerovel;
+  bool         pos_origin_set = false, vel_origin_set = false;
   bool         report, ignore, evolved, diskmodel;
   int          nhalo, ndisk, ngas, ngparam, H5compress;
   std::string  hbods, dbods, gbods, outtag, runtag, centerfile, halofile1, halofile2;
@@ -1129,6 +1130,7 @@ main(int ac, char **av)
 
     if (ok) {
       diskhalo->set_pos_origin(X0, Y0, Z0);
+      pos_origin_set = true;
       if (myid==0) std::cout << "Using position origin: "
 			     << X0 << ", " << Y0 << ", " << Z0 << std::endl;
     }
@@ -1144,10 +1146,26 @@ main(int ac, char **av)
 
     if (ok) {
       diskhalo->set_vel_origin(U0, V0, W0);
+      vel_origin_set = true;
       if (myid==0) std::cout << "Using velocity origin: "
 			     << U0 << ", " << V0 << ", " << W0 << std::endl;
     }
   }
+
+  auto apply_hdf5_origin = [&](auto& records) {
+    for (auto& record : records) {
+      if (pos_origin_set) {
+        record[1] += X0;
+        record[2] += Y0;
+        record[3] += Z0;
+      }
+      if (vel_origin_set) {
+        record[4] += U0;
+        record[5] += V0;
+        record[6] += W0;
+      }
+    }
+  };
 
                                 // Make zero center of mass and
                                 // center of velocity
@@ -1528,18 +1546,22 @@ main(int ac, char **av)
 
   if (not evolved) {
     if (myid==0) std::cout << "Writing phase space file for halo . . . " << std::flush;
-    if (hdf5_output)
-      EXP::ParticleHDF5::gather_and_write(hbods + ".h5", EXP::ParticleHDF5::records(hparticles), 0, 0, hdf5_filter, hdf5_double);
-    else
+    if (hdf5_output) {
+      auto records = EXP::ParticleHDF5::records(hparticles);
+      apply_hdf5_origin(records);
+      EXP::ParticleHDF5::gather_and_write(hbods + ".h5", records, 0, 0, hdf5_filter, hdf5_double);
+    } else
       diskhalo->write_file(out_halo, hparticles);
     if (myid==0) std::cout << "done" << std::endl;
     out_halo.close();
   }
 
   if (myid==0) std::cout << "Writing phase space file for disk . . . " << std::flush;
-  if (hdf5_output)
-    EXP::ParticleHDF5::gather_and_write(dbods + ".h5", EXP::ParticleHDF5::records(dparticles), 0, 0, hdf5_filter, hdf5_double);
-  else
+  if (hdf5_output) {
+    auto records = EXP::ParticleHDF5::records(dparticles);
+    apply_hdf5_origin(records);
+    EXP::ParticleHDF5::gather_and_write(dbods + ".h5", records, 0, 0, hdf5_filter, hdf5_double);
+  } else
     diskhalo->write_file(out_disk, dparticles);
   if (myid==0) std::cout << "done" << std::endl;
   out_disk.close();
