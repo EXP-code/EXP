@@ -50,56 +50,69 @@ namespace EXP
     }
 
     //! Human-readable name for a supported filter ID, or nullptr if
-    //! the ID is not supported by ParticleHDF5.
+    //! the ID is not supported by ParticleHDF5.  The IDs are HDF5's
+    //! own registered filter IDs (H5Zpublic.h and the HDF Group
+    //! filter registry), so they are passed to HDF5 unchanged.
     inline const char* filter_name(unsigned filter)
     {
       switch (filter) {
-      case 1:     return "GZIP (DEFLATE)";
-      case 2:     return "SZIP";
-      case 3:     return "SHUFFLE (no compression)";
-      case 4:     return "FLETCHER32 (checksum, no compression)";
-      case 307:   return "BZIP2";
-      case 32001: return "BLOSC";
-      case 32004: return "LZ4";
-      default:    return nullptr;
+      case H5Z_FILTER_DEFLATE:    return "GZIP (DEFLATE)";                        // 1
+      case H5Z_FILTER_SHUFFLE:    return "SHUFFLE only (no compression)";         // 2
+      case H5Z_FILTER_FLETCHER32: return "FLETCHER32 (checksum, no compression)"; // 3
+      case H5Z_FILTER_SZIP:       return "SZIP";                                  // 4
+      case 307:                   return "BZIP2";
+      case 32001:                 return "BLOSC";
+      case 32004:                 return "LZ4";
+      default:                    return nullptr;
       }
     }
 
     //! Check a filter ID at option-parse time and return the filter
     //! to use.  An ID that ParticleHDF5 does not support, or a filter
-    //! that is not available in this HDF5 library or on
+    //! that is not available for encoding in this HDF5 library or on
     //! HDF5_PLUGIN_PATH, is replaced by GZIP (1), or by SHUFFLE only
-    //! (3) in the unlikely case that this HDF5 has no GZIP.  A warning
+    //! (2) in the unlikely case that this HDF5 has no GZIP.  A warning
     //! is printed to std::cerr when warn is true (pass myid==0).
     inline unsigned check_filter(unsigned filter, bool warn = true)
     {
-      const unsigned fallback = H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0 ? 1 : 3;
+      auto can_encode = [](unsigned id)
+      {
+	const auto fid = static_cast<H5Z_filter_t>(id);
+	if (H5Zfilter_avail(fid) <= 0) return false;
+	unsigned int config = 0;
+	if (H5Zget_filter_info(fid, &config) < 0) return false;
+	return (config & H5Z_FILTER_CONFIG_ENCODE_ENABLED) != 0;
+      };
+
+      const unsigned fallback =
+	can_encode(H5Z_FILTER_DEFLATE) ? H5Z_FILTER_DEFLATE : H5Z_FILTER_SHUFFLE;
 
       const char* name = filter_name(filter);
       if (name == nullptr) {
 	if (warn)
 	  std::cerr << "**** WARNING: HDF5 filter ID " << filter << " is not supported."
-		    << "  Supported IDs are 1 (GZIP), 2 (SZIP), 3 (SHUFFLE),"
-		    << " 4 (FLETCHER32), 307 (BZIP2), 32001 (BLOSC), 32004 (LZ4)."
-		    << std::endl
+		    << "  Supported IDs are 1 (GZIP), 2 (SHUFFLE only),"
+		    << " 3 (FLETCHER32), 4 (SZIP), 307 (BZIP2), 32001 (BLOSC),"
+		    << " 32004 (LZ4)." << std::endl
 		    << "**** WARNING: using filter " << fallback << " ("
 		    << filter_name(fallback) << ") instead." << std::endl;
 	return fallback;
       }
 
-      if (H5Zfilter_avail(static_cast<H5Z_filter_t>(filter)) > 0) return filter;
+      if (can_encode(filter)) return filter;
 
       if (warn)
 	std::cerr << "**** WARNING: HDF5 filter " << filter << " (" << name << ")"
-		  << " is not available in this HDF5 build or on HDF5_PLUGIN_PATH."
-		  << std::endl
+		  << " is not available for encoding in this HDF5 build or on"
+		  << " HDF5_PLUGIN_PATH." << std::endl
 		  << "**** WARNING: using filter " << fallback << " ("
 		  << filter_name(fallback) << ") instead." << std::endl;
       return fallback;
     }
 
     //! Create a HighFive::DataSetCreateProps object with chunking and
-    //! optional filter.
+    //! optional filter.  The filter ID is HDF5's registered ID; see
+    //! filter_name() for the supported list.
     inline HighFive::DataSetCreateProps properties(hsize_t size, unsigned filter)
     {
       HighFive::DataSetCreateProps props;
@@ -110,52 +123,60 @@ namespace EXP
 
       // Chunk length (in elements, not bytes) is min(size, 262144)
       props.add(HighFive::Chunking({std::min<hsize_t>(size, 262144)}));
-      if (filter != 4 && filter != 32001) props.add(HighFive::Shuffle());
-      
+
+      // Byte shuffle helps the general-purpose compressors.  It is
+      // skipped for FLETCHER32 (checksum only, no compression), SZIP
+      // (which does its own preprocessing) and BLOSC (which shuffles
+      // internally).
+      if (filter != H5Z_FILTER_FLETCHER32 && filter != H5Z_FILTER_SZIP &&
+	  filter != 32001)
+	props.add(HighFive::Shuffle());
+
       // We could use HighFive::Deflate(level) for GZIP, but we want
       // to support other filters as well, so we use the HDF5 C API
-      // directly.
-
-      // The filter IDs are from HDF5 1.12.0 and later, see
-      // https://support.hdfgroup.org/HDF5/doc/Advanced/Filters.html
+      // directly.  Filter IDs are HDF5's registered IDs:
       //
-      // Filter types:
-      // 1: GZIP (DEFLATE)
-      // 2: SZIP
-      // 3: SHUFFLE
-      // 4: FLETCHER32
-      // 307: BZIP2
-      // 32004: LZ4
-      // 32001: BLOSC
+      //     1: GZIP (DEFLATE)       H5Z_FILTER_DEFLATE
+      //     2: SHUFFLE only         H5Z_FILTER_SHUFFLE
+      //     3: FLETCHER32 checksum  H5Z_FILTER_FLETCHER32
+      //     4: SZIP                 H5Z_FILTER_SZIP
+      //   307: BZIP2                (plugin)
+      // 32001: BLOSC                (plugin)
+      // 32004: LZ4                  (plugin)
       //
-      // The filter options are specific to each filter type, see the HDF5 documentation for details.
+      // See https://github.com/HDFGroup/hdf5_plugins/blob/master/docs/RegisteredFilterPlugins.md
       //
       hid_t plist = props.getId();
-      auto set_filter = [plist, filter](size_t nelmts, const unsigned* values)
+      auto check = [filter](herr_t status)
       {
-	if (H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, nelmts, values) < 0)
+	if (status < 0)
 	  throw std::runtime_error("ParticleHDF5: could not add HDF5 filter " +
 				   std::to_string(filter) + " to the dataset properties");
       };
+      auto set_filter = [plist, filter, &check](size_t nelmts, const unsigned* values)
+      {
+	check(H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, nelmts, values));
+      };
       switch (filter) {
-      case 1:
+      case H5Z_FILTER_DEFLATE:
       case 307:
 	{
 	  const unsigned level = 5;
 	  set_filter(1, &level);
 	  break;
 	}
-      case 2:
-	{
-	  const unsigned options[] = {141, 16};
-	  set_filter(2, options);
-	  break;
-	}
-      case 3:
-	return props;                 // shuffle only, no compression
-      case 4:
-	set_filter(0, nullptr);
-	return props;
+      case H5Z_FILTER_SHUFFLE:
+	break;                        // shuffle (added above) only
+      case H5Z_FILTER_FLETCHER32:
+	check(H5Pset_fletcher32(plist));
+	break;
+      case H5Z_FILTER_SZIP:
+	// SZIP needs at least pixels_per_block (16) elements per chunk;
+	// smaller datasets are stored uncompressed
+	if (size < 16) break;
+	// Nearest-neighbor coding, 16 pixels per block
+	check(H5Pset_szip(plist, H5_SZIP_NN_OPTION_MASK, 16));
+	break;
       case 32004:
 	{
 	  const unsigned options[] = {0};
