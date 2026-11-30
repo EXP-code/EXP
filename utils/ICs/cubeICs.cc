@@ -132,8 +132,9 @@ main(int ac, char **av)
 
   // Make sure N>0
   if (N<=0) {
-    std::cerr << av[0] << ": you must requiest at least one body"
+    std::cerr << av[0] << ": you must request at least one body"
 	      << std::endl;
+    return 1;
   }
 
   // Open the output file
