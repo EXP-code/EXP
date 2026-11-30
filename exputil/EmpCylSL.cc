@@ -996,7 +996,9 @@ int EmpCylSL::cache_grid(int readwrite, std::string cachename)
 
   if (readwrite) {
     
-    // Check for new HDF5 file
+    // Check for new HDF5 file.  The exists/rename/create sequence is
+    // not atomic: independent jobs writing the same cache file name
+    // concurrently are unsupported (see cache_grid in EmpCylSL.H).
     if (std::filesystem::exists(cachefile)) {
       if (myid==0)
 	std::cout << "---- EmpCylSL::cache_grid: cache file <"
@@ -7499,10 +7501,19 @@ void EmpCylSL::WriteH5Cache()
     std::vector<hsize_t> chunk_dims {static_cast<hsize_t>(NUMX+1),
 				     static_cast<hsize_t>(NUMY+1)};
 
-    if (H5compress>0) {
+    // Deflate only accepts levels 0-9; clamp rather than lose the
+    // cache to an HDF5 error
+    int level = H5compress;
+    if (level > 9) {
+      std::cerr << "---- EmpCylSL::WriteH5Cache: WARNING, H5compress="
+		<< H5compress << " is out of range [0, 9]; using 9" << std::endl;
+      level = 9;
+    }
+
+    if (level>0) {
       dcpl.add(HighFive::Chunking(chunk_dims));
       if (H5shuffle) dcpl.add(HighFive::Shuffle());
-      dcpl.add(HighFive::Deflate(H5compress));
+      dcpl.add(HighFive::Deflate(level));
     }
 
     // Cosine functions
@@ -7553,8 +7564,16 @@ void EmpCylSL::WriteH5Cache()
       }
     }
 
-  } catch (HighFive::Exception& err) {
-    std::cerr << err.what() << std::endl;
+  } catch (const std::exception& err) {
+    std::cerr << std::endl
+	      << "**** EmpCylSL::WriteH5Cache: WARNING, FAILED to write the basis cache <"
+	      << cachefile << ">" << std::endl
+	      << "**** HDF5 error: " << err.what() << std::endl
+	      << "**** The basis in memory is fine, but the cache file is missing or"
+	      << " incomplete and will" << std::endl
+	      << "**** not be reusable; it will need to be regenerated next time."
+	      << std::endl << std::endl;
+    return;
   }
     
   std::cout << "---- EmpCylSL::WriteH5Cache: "
