@@ -701,6 +701,20 @@ main(int ac, char **av)
   if (vm.count("ascii")) hdf5_output = false;
   hdf5_double = vm.count("double") > 0;
 
+  // Check the HDF5 filter now, before any expensive work.  An
+  // unsupported or unavailable filter falls back to GZIP with a warning.
+  //
+  if (hdf5_output) hdf5_filter = EXP::ParticleHDF5::check_filter(hdf5_filter, myid==0);
+
+  // The basis-cache compression level is passed to H5Pset_deflate,
+  // which only accepts 0-9
+  //
+  if (H5compress < 0 || H5compress > 9) {
+    if (myid==0) std::cerr << "**** WARNING: --H5compress must be between 0 and 9"
+			   << " (got " << H5compress << "); using 5" << std::endl;
+    H5compress = 5;
+  }
+
   if (vm.count("spline")) {
     SphericalModelTable::linear = 0;
   } else {
@@ -1872,10 +1886,17 @@ main(int ac, char **av)
     std::cout << endl << "Done!" << std::endl;
 
     if (hdf5_output) {
-      if (hdf5_double)
-	EXP::ParticleHDF5::write<double>(gbods + ".h5", gas_particles, 0, ngparam, hdf5_filter);
-      else
-	EXP::ParticleHDF5::write<float>(gbods + ".h5", gas_particles, 0, ngparam, hdf5_filter);
+      try {
+	if (hdf5_double)
+	  EXP::ParticleHDF5::write<double>(gbods + ".h5", gas_particles, 0, ngparam, hdf5_filter);
+	else
+	  EXP::ParticleHDF5::write<float>(gbods + ".h5", gas_particles, 0, ngparam, hdf5_filter);
+      } catch (const std::exception& e) {
+	std::cerr << "**** FAILED to write gas phase-space file <" << gbods
+		  << ".h5>: " << e.what() << std::endl
+		  << "**** stopping the run" << std::endl;
+	MPI_Abort(MPI_COMM_WORLD, 1);
+      }
     }
 
     std::cout << "****************************" << std::endl

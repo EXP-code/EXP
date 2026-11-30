@@ -36,7 +36,7 @@ main(int ac, char **av)
   std::string  bodyfile;	// Output file
   unsigned     seed;		// Will be inialized by /dev/random if
 				// not set on the command line
-  unsigned hdf5_filter = 1;	// HDF5 filter type (1 = GZIP, 2 = SZIP, 3 = LZF)
+  unsigned hdf5_filter = 1;	// HDF5 filter ID (1 = GZIP, 2 = SZIP, 3 = SHUFFLE only)
   bool hdf5_output = true;	// Write HDF5 output by default
   bool hdf5_double = false;	// Write HDF5 output in double precision
 
@@ -100,6 +100,11 @@ main(int ac, char **av)
   if (vm.count("hdf5"))  hdf5_output = true;
   if (vm.count("ascii")) hdf5_output = false;
   hdf5_double = vm.count("double") > 0;
+
+  // Check the HDF5 filter now, before any expensive work.  An
+  // unsupported or unavailable filter falls back to GZIP with a warning.
+  //
+  if (hdf5_output) hdf5_filter = EXP::ParticleHDF5::check_filter(hdf5_filter, true);
 
   // Set from /dev/random if not specified
   if (vm.count("seed")==0) {
@@ -353,7 +358,12 @@ main(int ac, char **av)
   // Write HDF5 output if requested
   //
   if (hdf5_output) {
-    EXP::ParticleHDF5::gather_and_write(bodyfile + ".h5", hdf5_particles, NI, ND, hdf5_filter, hdf5_double);
+    // Single-process generator: write directly (gather_and_write is
+    // for the MPI generators)
+    if (hdf5_double)
+      EXP::ParticleHDF5::write<double>(bodyfile + ".h5", hdf5_particles, NI, ND, hdf5_filter);
+    else
+      EXP::ParticleHDF5::write<float >(bodyfile + ".h5", hdf5_particles, NI, ND, hdf5_filter);
   }
 
   if (vm.count("debug")) {

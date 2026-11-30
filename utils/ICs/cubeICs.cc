@@ -88,6 +88,11 @@ main(int ac, char **av)
   if (vm.count("ascii")) hdf5_output = false;
   hdf5_double = vm.count("double") > 0;
 
+  // Check the HDF5 filter now, before any expensive work.  An
+  // unsupported or unavailable filter falls back to GZIP with a warning.
+  //
+  if (hdf5_output) hdf5_filter = EXP::ParticleHDF5::check_filter(hdf5_filter, true);
+
   // Set from /dev/random if not specified
   if (vm.count("seed")==0) {
     seed = std::random_device{}();

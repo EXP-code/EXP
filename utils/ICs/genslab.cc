@@ -145,6 +145,11 @@ main(int argc, char **argv)
   if (vm.count("hdf5"))  HDF5 = true;
   if (vm.count("ascii")) HDF5 = false;
 
+  // Check the HDF5 filter now, before any expensive work.  An
+  // unsupported or unavailable filter falls back to GZIP with a warning.
+  //
+  if (HDF5) filter_id = EXP::ParticleHDF5::check_filter(filter_id, true);
+
   if (vm.count("paired"))    paired = true;
   if (vm.count("no-paired")) paired = false;
 
