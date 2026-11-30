@@ -1,6 +1,6 @@
 
 set(bin_PROGRAMS slcheck slshift orthochk diskpot qtest eoftest
-  oftest slabchk expontst)
+  oftest slabchk expontst slabbasis)
 		
 set(common_LINKLIB OpenMP::OpenMP_CXX MPI::MPI_CXX yaml-cpp exputil
   ${VTK_LIBRARIES})
@@ -28,7 +28,7 @@ set(common_INCLUDE
   ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_executable(slcheck slcheck.cc)
-add_executable(slabchk slabchk.cc Model1d.cc)
+add_executable(slabchk slabchk.cc Model1d.cc Orbit1d.cc)
 add_executable(slshift slshift.cc SLSphere.cc)
 add_executable(orthochk orthochk.cc)
 add_executable(diskpot diskpot.cc CylindricalDisk.cc SLSphere.cc)
@@ -36,6 +36,7 @@ add_executable(qtest qtest.cc)
 add_executable(eoftest EOF2d.cc)
 add_executable(oftest oftest.cc)
 add_executable(expontst expontest.cc)
+add_executable(slabbasis slabbasis.cc)
 
 foreach(program ${bin_PROGRAMS})
   target_link_libraries(${program} ${common_LINKLIB})

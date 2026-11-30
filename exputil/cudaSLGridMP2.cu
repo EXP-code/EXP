@@ -236,7 +236,7 @@ void testFetchSlab(dArray<cudaTextureObject_t> T, dArray<cuFP_t> f,
 
 thrust::host_vector<cuFP_t> returnTestSlab
 (thrust::host_vector<cudaTextureObject_t>& tex,
- int kx, int ky, int j, int numk, int nmax, int numz)
+ int harmonic, int j, int nmax, int numz)
 {
   thrust::device_vector<cudaTextureObject_t> t_d = tex;
   
@@ -245,10 +245,8 @@ thrust::host_vector<cuFP_t> returnTestSlab
   
   thrust::device_vector<cuFP_t> f_d(numz);
 
-  int l = kx*(kx+1)/2 + ky;
-
   testFetchSlab<<<gridSize, BLOCK_SIZE>>>(toKernel(t_d), toKernel(f_d),
-					  l, j, nmax, numz);
+					  harmonic, j, nmax, numz);
   
   cudaDeviceSynchronize();
 
@@ -260,7 +258,7 @@ void SLGridSlab::initialize_cuda(std::vector<cudaArray_t>& cuArray,
 {
   // Number of texture arrays
   //
-  int ndim = (numk+1)*(numk+2)/2*nmax + 1;
+  int ndim = harmonicCount()*nmax + 1;
 
   // Allocate CUDA array in device memory (a one-dimension 'channel')
   //
@@ -316,7 +314,7 @@ void SLGridSlab::initialize_cuda(std::vector<cudaArray_t>& cuArray,
 
   int i = 1;
   for (int kx=0; kx<=numk; kx++) {
-    for (int ky=0; ky<=kx; ky++) {
+    for (int ky=0; ky<=maxKy(kx); ky++) {
       for (int n=0; n<nmax; n++, i++) {
 	cuda_safe_call(cudaMallocArray(&cuArray[i], &channelDesc, numz), __FILE__, __LINE__, "malloc cuArray");
 
@@ -370,13 +368,14 @@ void SLGridSlab::initialize_cuda(std::vector<cudaArray_t>& cuArray,
     std::cout << "**HOST** Texture compare" << std::endl << std::scientific;
     unsigned tot = 0, bad = 0;
 
+    int harmonic = 0;
     for (int kx=0; kx<=numk; kx++) {
 
-      for (int ky=0; ky<=kx; ky++) {
+      for (int ky=0; ky<=maxKy(kx); ky++, harmonic++) {
 
 	for (int j=0; j<nmax; j++) {
 
-	  ret = returnTestSlab(tex, kx, ky, j, numk, nmax, numz);
+	  ret = returnTestSlab(tex, harmonic, j, nmax, numz);
 	  for (int i=0; i<numz; i++) {
 	    cuFP_t a = table[kx][ky].ef(j, i)/sqrt(table[kx][ky].ev(j));
 	    cuFP_t b = ret[i];

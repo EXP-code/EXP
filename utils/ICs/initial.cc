@@ -553,6 +553,10 @@ main(int ac, char **av)
      cxxopts::value<double>(gas_mass)->default_value("0.0"))
     ("scale_length", "Scale length for the realized disk",
      cxxopts::value<double>(scale_length)->default_value("0.01"))
+    ("gscal_length", "Gas disk scale length (inherits scale_length when omitted)",
+     cxxopts::value<double>(gscal_length))
+    ("scale_lenfkN", "Gas sampling scale length (inherits scale_length when omitted)",
+     cxxopts::value<double>(scale_lenfkN))
     ("scale_height", "Scale height for the realized disk",
      cxxopts::value<double>(scale_height)->default_value("0.001"))
     ("ToomreQ", "Toomre Q parameter for the disk",
@@ -690,6 +694,9 @@ main(int ac, char **av)
       return 0;
     }
   }
+  if (!vm.count("gscal_length")) gscal_length = scale_length;
+  if (!vm.count("scale_lenfkN")) scale_lenfkN = scale_length;
+
   if (vm.count("hdf5"))  hdf5_output = true;
   if (vm.count("ascii")) hdf5_output = false;
   hdf5_double = vm.count("double") > 0;
@@ -1174,55 +1181,13 @@ main(int ac, char **av)
 
   //=================Make the phase space coordinates==========================
 
-  if (evolved) {		// ---------------------------
-				// Use existing halo body file
-    std::ifstream hin(hbods);	// ---------------------------
-
-    if (hin) {
-      std::string line;
-      std::getline(hin, line);
-      std::istringstream sin(line);
-
-      int niatr, ndatr;
-      sin >> nhalo;
-      sin >> niatr;
-      sin >> ndatr;
-
-      // Divvy up the particles by core.  The root node gets any
-      // remainder.
-      //
-      n_particlesH = nhalo/numprocs;
-
-      int ibeg = 0;
-      int iend = nhalo - n_particlesH*(numprocs-myid-1);
-
-      if (myid>0) {
-	ibeg = nhalo - n_particlesH*(numprocs-myid);
-	for (int i=0; i<ibeg; i++) std::getline(hin, line);
-      }
-
-      Particle P(niatr, ndatr);
-
-      for (int i=ibeg; i<iend; i++) {
-	std::getline(hin, line);
-	std::istringstream sin(line);
-	sin >> P.mass;
-	for (int k=0; k<3; k++)     sin >> P.pos[k];
-	for (int k=0; k<3; k++)     sin >> P.vel[k];
-	for (int k=0; k<niatr; k++) sin >> P.iattrib[k];
-	for (int k=0; k<ndatr; k++) sin >> P.dattrib[k];
-	hparticles.push_back(P);
-      }
-
-    } else {
-      // Error message
-      if (myid==0)
-	std::cout << "Could not read halo file <" << hbods
-		  << "> . . . quitting" << std::endl;
-
-      MPI_Barrier(MPI_COMM_WORLD);
-      MPI_Finalize();
-      exit(-1);
+  if (evolved) {
+    try {
+      nhalo = EXP::ParticleHDF5::read_halo(hbods, hparticles, myid, numprocs);
+    } catch (const std::exception& error) {
+      std::cerr << "Process " << myid << ": " << error.what() << std::endl;
+      MPI_Abort(MPI_COMM_WORLD, 1);
+      return 1;
     }
 
     std::cout << "Process " << myid << " has " << hparticles.size()

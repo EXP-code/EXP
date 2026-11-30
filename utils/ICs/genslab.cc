@@ -2,6 +2,7 @@
 // output can be in ASCII or HDF5 format, with optional compression
 // filters for HDF5.
 
+#include <limits>
 #include <cstdlib>
 #include <iostream>
 #include <iomanip>
@@ -64,7 +65,7 @@ main(int argc, char **argv)
   double Dratio, Hratio, R, Hmax, DispX, DispZ, fJ, Lx, Ly;
   std::string outfile, config, modfile, modelType;
   unsigned filter_id = 1;
-  bool Mu, HDF5 = true;
+  bool Mu, HDF5 = true, paired = true;
 
   // Parse command line
   //
@@ -78,6 +79,8 @@ main(int argc, char **argv)
     ("h,help",     "Print this help message")
     ("5,hdf5",     "Write HDF5 output (default)")
     ("A,ascii",    "Write old-style ASCII output (default is HDF5)")
+    ("p,paired",   "Use paired sampling (default)")
+    ("P,no-paired","Do not use paired sampling")
     ("v,verbose",  "Verbose output")
     ("8,double",   "Use double precision for HDF5 output (default is float)")
     ("f,filter",   "HDF5 filter ID to use (default: 1 = GZIP)", cxxopts::value<unsigned>(filter_id)->default_value("1"))
@@ -141,6 +144,19 @@ main(int argc, char **argv)
   //
   if (vm.count("hdf5"))  HDF5 = true;
   if (vm.count("ascii")) HDF5 = false;
+
+  if (vm.count("paired"))    paired = true;
+  if (vm.count("no-paired")) paired = false;
+
+  if (Num_particles <= 0)
+    throw std::invalid_argument("number of particles must be positive");
+
+  if (paired and Num_particles % 2 != 0) {
+    if (Num_particles == std::numeric_limits<int>::max())
+      throw std::invalid_argument("paired sampling requires a representable even particle count");
+    std::cerr << "Error: Paired sampling requires an even number of particles, incrementing by 1." << std::endl;
+    Num_particles++;
+  }
 
   // Define model
   //
@@ -217,8 +233,7 @@ main(int argc, char **argv)
 
   double KE = 0.0;
   double VC = 0.0;
-  if (Num_particles <= 0)
-    throw std::invalid_argument("number of particles must be positive");
+
   double mass = mu/Num_particles;
 
   if (vm.count("verbose")) {
@@ -268,23 +283,30 @@ main(int argc, char **argv)
 					 // fields to zero
       }
     
-      // This is fast enough that multithreading is not strictly
-      // necessary, but we can use OpenMP to parallelize the particle
-      // generation loop.  The reduction clause is used to accumulate
-      // KE and VC across threads.
-      // Generate serially so the seeded RNG state is not shared across threads.
+      // Generate serially so the seeded RNG state is never shared.
       for (int n=0; n<Num_particles; n++) {
+        data.m[n] = mass;
+        data.x[n] = Lx*Unit(gen);
+        data.y[n] = Ly*Unit(gen);
+        data.z[n] = odd2(Unit(gen)*M.back(), M, Z);
+        data.u[n] = Vh(gen);
+        data.v[n] = Vh(gen);
+        data.w[n] = Vv(gen);
+        KE += data.w[n] * data.w[n];
+        VC += data.z[n] * model->get_dpot(data.z[n]);
 
-	data.m[n] = mass;
-	data.x[n] = Lx*Unit(gen);
-	data.y[n] = Ly*Unit(gen);
-	data.z[n] = odd2(Unit(gen)*M.back(), M, Z);
-	data.u[n] = Vh(gen);
-	data.v[n] = Vh(gen);
-	data.w[n] = Vv(gen);
-      
-	KE += data.w[n] * data.w[n];
-	VC += data.z[n] * model->get_dpot(data.z[n]);
+        if (paired) {
+          ++n;
+          data.m[n] = mass;
+          data.x[n] = Lx - data.x[n-1];
+          data.y[n] = Ly - data.y[n-1];
+          data.z[n] = -data.z[n-1];
+          data.u[n] = -data.u[n-1];
+          data.v[n] = -data.v[n-1];
+          data.w[n] = -data.w[n-1];
+          KE += data.w[n] * data.w[n];
+          VC += data.z[n] * model->get_dpot(data.z[n]);
+        }
       }
 
       write_hdf5_data<T>(outfile, data, filter_id, vm.count("verbose") > 0);
@@ -335,6 +357,14 @@ main(int argc, char **argv)
 
       KE += posvel(n, 5)*posvel(n, 5);
       VC += posvel(n, 2)*model->get_dpot(posvel(n, 2));
+      if (paired) {
+        ++n;
+        posvel.row(n) = -posvel.row(n-1);
+        posvel(n, 0) += Lx;
+        posvel(n, 1) += Ly;
+        KE += posvel(n, 5)*posvel(n, 5);
+        VC += posvel(n, 2)*model->get_dpot(posvel(n, 2));
+      }
     }
   
     std::cout << "Done generating particles" << std::endl;

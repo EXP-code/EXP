@@ -2,14 +2,22 @@ include(CTest)
 
 set(CTEST_OUTPUT_ON_FAILURE ON)
 
-# HDF5 particle IC smoke checks use h5py for concise schema inspection.  Keep
-# them optional so a Python installation without h5py does not disable CTest.
-find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
-  execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c "import h5py, numpy"
-    RESULT_VARIABLE EXP_H5PY_STATUS
-    OUTPUT_QUIET ERROR_QUIET)
+option(ENABLE_HDF5_IC_TESTS "Enable HDF5 initial-condition schema tests when h5py is available" ON)
+set(EXP_HDF5_IC_TESTS_AVAILABLE OFF)
+if(ENABLE_HDF5_IC_TESTS AND ENABLE_NBODY AND ENABLE_UTILS)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    execute_process(
+      COMMAND "${Python3_EXECUTABLE}" -c "import h5py, numpy"
+      RESULT_VARIABLE EXP_H5PY_STATUS
+      OUTPUT_QUIET ERROR_QUIET)
+    if(EXP_H5PY_STATUS STREQUAL "0")
+      set(EXP_HDF5_IC_TESTS_AVAILABLE ON)
+    endif()
+  endif()
+  if(NOT EXP_HDF5_IC_TESTS_AVAILABLE)
+    message(STATUS "HDF5 IC schema tests disabled (Python with h5py and NumPy is required)")
+  endif()
 endif()
 
 # Is EXP configured for pyEXP? If yes, run pyEXP tests...
@@ -161,11 +169,15 @@ if(ENABLE_NBODY)
       REQUIRED_FILES "config.runS.yml;current.processor.rates.runS;cube.bods.h5;OUTLOG.runS;runS.levels;")
 
     # These are basic sanity checks for writing and reading EXP HDF5 IC files
-    if(Python3_Interpreter_FOUND AND EXP_H5PY_STATUS EQUAL 0 AND ENABLE_UTILS)
+    if(EXP_HDF5_IC_TESTS_AVAILABLE)
 
-      # Create the banner / message test
+      # Run the generator and evolved-halo round trips in a scratch directory.
+      string(REPLACE ";" " " hdf5_ic_mpi_launcher "${EXP_MPI_LAUNCH}")
       add_test(NAME TestHDF5InitialConditionGeneration
-        COMMAND ${CMAKE_COMMAND} -E echo "The following tests check for consistent HDF5 IC generation")
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/test_hdf5_ics.py"
+        "${CMAKE_BINARY_DIR}" "--mpi-launcher=${hdf5_ic_mpi_launcher}" --ranks 2)
+      set_tests_properties(TestHDF5InitialConditionGeneration
+        PROPERTIES LABELS "long" PROCESSORS 2)
 
       # Check spherical body file generation
       add_test(NAME makeSphHDF5ICTest
@@ -189,22 +201,24 @@ if(ENABLE_NBODY)
       set_tests_properties(makeSphHDF5ICTest checkSphHDF5ICTest removeSphHDF5ICFiles
         PROPERTIES LABELS "long")
 
-      # Check slab body file generation
+      # Keep the generated files in a directory that exists in clean checkouts.
+      set(slab_ic_dir "${CMAKE_CURRENT_BINARY_DIR}/Slab")
+      file(MAKE_DIRECTORY "${slab_ic_dir}")
       add_test(NAME makeSlabHDF5ICTest
         COMMAND ${CMAKE_BINARY_DIR}/utils/ICs/slabics --hdf5 --number
       16 --seed 17 --outfile hdf5-slab.bods --model Sech2mu
-        WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/Slab)
+        WORKING_DIRECTORY "${slab_ic_dir}")
 
       add_test(NAME checkSlabHDF5ICTest
         COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_LIST_DIR}/check_hdf5_particles.py
-        hdf5-slab.bods.h5 --count 16
-        WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/Slab)
+        hdf5-slab.bods.h5 --count 16 --slab-paired
+        WORKING_DIRECTORY "${slab_ic_dir}")
       set_tests_properties(checkSlabHDF5ICTest PROPERTIES DEPENDS makeSlabHDF5ICTest)
 
       add_test(NAME removeSlabHDF5ICFiles
         COMMAND ${CMAKE_COMMAND} -E remove hdf5-slab.bods.h5
-        WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/Slab)
+        WORKING_DIRECTORY "${slab_ic_dir}")
       set_tests_properties(removeSlabHDF5ICFiles PROPERTIES DEPENDS checkSlabHDF5ICTest
         REQUIRED_FILES "hdf5-slab.bods.h5")
       set_tests_properties(makeSlabHDF5ICTest checkSlabHDF5ICTest removeSlabHDF5ICFiles

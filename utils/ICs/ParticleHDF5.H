@@ -7,15 +7,20 @@
 // implementations.
 
 #include <algorithm>
+#include <fstream>
+#include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <array>
 
 #include <highfive/H5DataSet.hpp>
 #include <highfive/H5DataSpace.hpp>
 #include <highfive/H5File.hpp>
+#include <H5Fpublic.h>
 #include <H5Zpublic.h>
 
 #include <mpi.h>
@@ -120,6 +125,8 @@ namespace EXP
     {
       const auto count = m.size();
       if (count == 0) return;
+      if (count > static_cast<size_t>(std::numeric_limits<int>::max()))
+        throw std::overflow_error("ParticleHDF5: particle count exceeds the file format limit");
       if (x.size() != count || y.size() != count || z.size() != count ||
 	  u.size() != count || v.size() != count || w.size() != count)
 	throw std::invalid_argument("ParticleHDF5: inconsistent phase-space vector sizes");
@@ -206,6 +213,109 @@ namespace EXP
 	group.createDataSet("aux_float_" + std::to_string(j), auxf, props);
     }
 
+    //! Read this rank's portion of an evolved halo body file, in HDF5 or ASCII.
+    template <typename Particle>
+    inline int read_halo(const std::string& filename, std::vector<Particle>& particles,
+                         int rank, int ranks)
+    {
+      std::string path = filename;
+      std::ifstream input(path);
+      if (!input) {
+        path += ".h5";
+        input.clear();
+        input.open(path);
+      }
+      if (!input)
+        throw std::runtime_error("cannot open halo body file " + filename + " or " + filename + ".h5");
+
+      const htri_t hdf5 = H5Fis_hdf5(path.c_str());
+      if (hdf5 < 0)
+        throw std::runtime_error("cannot identify halo body file format: " + path);
+
+      // Rank zero gets the remainder, matching the legacy ASCII partition.
+      auto partition = [rank, ranks](int total) {
+        const int per_rank = total / ranks;
+        const int remainder = total % ranks;
+        return std::make_pair(rank == 0 ? 0 : rank*per_rank + remainder,
+                              per_rank + (rank == 0 ? remainder : 0));
+      };
+
+      int total = 0, ni = 0, nd = 0;
+      auto validate_header = [&] {
+        if (total <= 0 || ni < 0 || nd < 0)
+          throw std::runtime_error("invalid halo body file header: " + path);
+      };
+
+      if (hdf5 > 0) {
+        input.close();
+        HighFive::File file(path, HighFive::File::ReadOnly);
+        total = file.getAttribute("num_particles").read<int>();
+        ni = file.getAttribute("num_aux_ints").read<int>();
+        nd = file.getAttribute("num_aux_floats").read<int>();
+        validate_header();
+
+        const auto range = partition(total);
+        const int start = range.first, count = range.second;
+        particles.assign(count, Particle(ni, nd));
+        auto group = file.getGroup("particles");
+
+        auto read_column = [&](const std::string& name, auto value, auto assign) {
+          using T = decltype(value);
+          auto dataset = group.getDataSet(name);
+          if (dataset.getDimensions() != std::vector<size_t>{static_cast<size_t>(total)})
+            throw std::runtime_error("invalid length for /particles/" + name + " in " + path);
+          if (count == 0) return;
+          auto column = dataset.select({static_cast<size_t>(start)}, {static_cast<size_t>(count)})
+            .template read<std::vector<T>>();
+          for (int i=0; i<count; ++i) assign(particles[i], column[i]);
+        };
+
+        read_column("m", 0.0, [](Particle& p, double value) { p.mass = value; });
+        const std::array<std::string, 3> positions = {"x", "y", "z"};
+        const std::array<std::string, 3> velocities = {"u", "v", "w"};
+        for (int k=0; k<3; ++k) {
+          read_column(positions[k], 0.0, [k](Particle& p, double value) { p.pos[k] = value; });
+          read_column(velocities[k], 0.0, [k](Particle& p, double value) { p.vel[k] = value; });
+        }
+        for (int k=0; k<ni; ++k)
+          read_column("aux_int_" + std::to_string(k), 0,
+                      [k](Particle& p, int value) { p.iattrib[k] = value; });
+        for (int k=0; k<nd; ++k)
+          read_column("aux_float_" + std::to_string(k), 0.0,
+                      [k](Particle& p, double value) { p.dattrib[k] = value; });
+        return total;
+      }
+
+      std::string line;
+      std::getline(input, line);
+      std::istringstream header(line);
+      if (!(header >> total >> ni >> nd))
+        throw std::runtime_error("invalid ASCII halo body file header: " + path);
+      validate_header();
+
+      const auto [start, count] = partition(total);
+      particles.clear();
+      particles.reserve(count);
+      auto read_line = [&] {
+        if (!std::getline(input, line))
+          throw std::runtime_error("truncated ASCII halo body file: " + path);
+      };
+      for (int i=0; i<start; ++i) read_line();
+      for (int i=0; i<count; ++i) {
+        read_line();
+        std::istringstream row(line);
+        auto& particle = particles.emplace_back(ni, nd);
+        row >> particle.mass;
+        for (auto& value : particle.pos) row >> value;
+        for (auto& value : particle.vel) row >> value;
+        for (auto& value : particle.iattrib) row >> value;
+        for (auto& value : particle.dattrib) row >> value;
+        if (!row)
+          throw std::runtime_error("invalid ASCII particle record in " + path);
+      }
+      return total;
+    }
+
     //! Collect rank-local phase space records and have rank zero write one file.
     inline void gather_and_write(const std::string& filename,
 				 const std::vector<std::array<double, 7>>& local,
@@ -221,47 +331,43 @@ namespace EXP
       // Gather the local counts to rank 0 only if MPI is initialized, otherwise just use the local data
       //
       if (is_init) {
-	int myid=0, ranks=1, local_count = static_cast<int>(local.size());
-	// Get the rank and size of the communicator
-	MPI_Comm_rank(comm, &myid );
-	MPI_Comm_size(comm, &ranks);
+        int myid = 0, ranks = 1;
+        MPI_Comm_rank(comm, &myid);
+        MPI_Comm_size(comm, &ranks);
 
-	// Gather the local counts to rank 0
-	std::vector<int> counts(myid == 0 ? ranks : 0);
+        // The file schema uses an int for the particle count. Gather in
+        // units of whole records so MPI offsets use that same limit.
+        constexpr unsigned long long max_particles = std::numeric_limits<int>::max();
+        const unsigned long long local_size = std::min<unsigned long long>(local.size(), max_particles + 1);
+        unsigned long long total = 0;
+        MPI_Allreduce(&local_size, &total, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, comm);
+        if (total > max_particles)
+          throw std::overflow_error("ParticleHDF5: particle count exceeds the file format limit");
+        if (total == 0) return;
 
-	MPI_Gather(&local_count, 1, MPI_INT,
-		   myid == 0 ? counts.data() : nullptr,
-		   1, MPI_INT, 0, comm);
+        const int local_count = static_cast<int>(local_size);
+        std::vector<int> counts(myid == 0 ? ranks : 0);
+        MPI_Gather(&local_count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
 
-	// Gather the local data to rank 0
-	std::vector<double> send(7 * local.size());
-	for (size_t i = 0; i < local.size(); ++i)
-	  std::copy(local[i].begin(), local[i].end(), send.begin() + 7*i);
+        std::vector<int> offsets;
+        std::vector<double> received;
+        if (myid == 0) {
+          offsets.resize(ranks);
+          int offset = 0;
+          for (int i=0; i<ranks; ++i) {
+            offsets[i] = offset;
+            offset += counts[i];
+          }
+          received.resize(7 * static_cast<size_t>(total));
+        }
 
-	std::vector<int> counts7, offsets;
-	std::vector<double> received;
-
-	// Only Rank 0 needs to know the counts and offsets for the gather
-	//
-	if (myid == 0) {
-	  counts7.resize(ranks);
-	  offsets.resize(ranks);
-	  int total = 0;
-	  for (int i = 0; i < ranks; ++i) {
-	    offsets[i] = total;
-	    counts7[i] = 7 * counts[i];
-	    total += counts7[i];
-	  }
-	  received.resize(total);
-	}
-
-	// Do the gather of the 7-element arrays to Rank 0
-	//
-	MPI_Gatherv(send.data(), static_cast<int>(send.size()), MPI_DOUBLE,
-		    myid == 0 ? received.data() : nullptr,
-		    myid == 0 ? counts7. data() : nullptr,
-		    myid == 0 ? offsets. data() : nullptr,
-		    MPI_DOUBLE, 0, comm);
+        static_assert(sizeof(std::array<double, 7>) == 7 * sizeof(double));
+        MPI_Datatype record;
+        MPI_Type_contiguous(7, MPI_DOUBLE, &record);
+        MPI_Type_commit(&record);
+        MPI_Gatherv(local.data(), local_count, record, received.data(),
+                    counts.data(), offsets.data(), record, 0, comm);
+        MPI_Type_free(&record);
 
 	if (myid != 0) return;
 

@@ -21,6 +21,8 @@ parser.add_argument("--mass", type=float, default=1.0)
 parser.add_argument("--aux-ints", type=int, default=0)
 parser.add_argument("--aux-floats", type=int, default=0)
 parser.add_argument("--cube", action="store_true", help="check that particles are in the unit cube")
+parser.add_argument("--slab-paired", action="store_true",
+                    help="check reflected pairs for a slab with unit horizontal periods")
 args = parser.parse_args()
 
 with h5py.File(args.file, "r") as h5:
@@ -57,3 +59,12 @@ with h5py.File(args.file, "r") as h5:
         for name in ("x", "y", "z"):
             if (particles[name][:] < 0.0).any() or (particles[name][:] > 1.0).any():
                 fail(f"/particles/{name} is outside the unit cube")
+
+    if args.slab_paired:
+        if args.count % 2:
+            fail("paired slab output has an odd particle count")
+        for name in ("x", "y", "z", "u", "v", "w"):
+            values = particles[name][:]
+            expected = 1.0 if name in ("x", "y") else 0.0
+            if not np.allclose(values[::2] + values[1::2], expected, atol=1e-6):
+                fail(f"/particles/{name} does not contain reflected pairs")

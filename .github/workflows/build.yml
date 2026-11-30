@@ -34,7 +34,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libeigen3-dev libfftw3-dev libhdf5-dev libopenmpi-dev libomp-dev python3-numpy
+          sudo apt-get install -y build-essential libeigen3-dev libfftw3-dev libhdf5-dev libopenmpi-dev libomp-dev python3-numpy python3-h5py
+
+      - name: Verify HDF5 test dependencies
+        run: /usr/bin/python3 -c "import h5py, numpy"
 
       - name: Setup submodule and build
         run: |
@@ -52,6 +55,7 @@ jobs:
           -DENABLE_NBODY=YES
           -DENABLE_PYEXP=YES
           -DCMAKE_BUILD_TYPE=Release
+          -DPython3_EXECUTABLE=/usr/bin/python3
           -DEigen3_DIR=/usr/include/eigen3/share/eigen3/cmake
           -DCMAKE_INSTALL_PREFIX=./install
           -DCMAKE_CXX_FLAGS=${{ matrix.cxxflags }}
