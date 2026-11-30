@@ -3966,7 +3966,7 @@ namespace BasisClasses
     int nnmax = (nmaxx > nmaxy) ? nmaxx : nmaxy;
 
     ortho = std::make_shared<SLGridSlab>(nnmax, nmaxz, ngrid, zmax, cachename,
-					 cmap, type);
+					 cmap, type, false, Lx, Ly);
 
     // Orthogonality sanity check
     //
@@ -4060,17 +4060,10 @@ namespace BasisClasses
   void Slab::accumulate(double x, double y, double z, double mass,
 			unsigned long int idx)
   {
-    // Truncate to slab with sides in [0,Lx] & [0, Ly]
-    if (x<0.0)
-      x += Lx*(std::floor(-x/Lx) + 1.0);
-    else
-      x -= Lx*std::floor(x/Lx);
-    
-    if (y<0.0)
-      y += Ly*(std::floor(-y/Ly) + 1.0);
-    else
-      y -= Ly*std::floor(y/Ly);
-    
+    // Wrap positions into the periodic slab.
+    x -= Lx*std::floor(x/Lx);
+    y -= Ly*std::floor(y/Ly);
+
     // Update counters
     used++;
 
@@ -4117,10 +4110,7 @@ namespace BasisClasses
 	}
 	
 	// Evaluate basis
-	if (iix>=iiy)
-	  ortho->get_pot(zpot, z, iix, iiy);
-	else
-	  ortho->get_pot(zpot, z, iiy, iix);
+	ortho->get_pot(zpot, z, iix, iiy);
 
 	for (int iz=0; iz<imz; iz++) {
 	  expcoef(ix, iy, iz) += norm*mass*facx*facy*zpot[iz];
@@ -4203,16 +4193,9 @@ namespace BasisClasses
 	  std::cerr << "Out of bounds: jj=" << jj << std::endl;
 	}
 	
-	if (iix>=iiy) {
-	  ortho->get_pot  (vpot, z, iix, iiy);
-	  ortho->get_force(vfrc, z, iix, iiy);
-	  ortho->get_dens (vden, z, iix, iiy);
-	}
-	else {
-	  ortho->get_pot  (vpot, z, iiy, iix);
-	  ortho->get_force(vfrc, z, iiy, iix);
-	  ortho->get_dens (vden, z, iiy, iix);
-	}
+	ortho->get_pot  (vpot, z, iix, iiy);
+	ortho->get_force(vfrc, z, iix, iiy);
+	ortho->get_dens (vden, z, iix, iiy);
 
 	
 	for (int iz=0; iz<imz; iz++) {
@@ -4227,8 +4210,8 @@ namespace BasisClasses
 	  
 	  potl +=  fac;
 	  dens +=  facd;
-	  accx += -kfac*static_cast<double>(ii)*fac;
-	  accy += -kfac*static_cast<double>(jj)*fac;
+	  accx += -kfac/Lx*static_cast<double>(ii)*fac;
+	  accy += -kfac/Ly*static_cast<double>(jj)*fac;
 	  accz += -facf;
 	  
 	}
@@ -4293,14 +4276,8 @@ namespace BasisClasses
 	  std::cerr << "Out of bounds: jj=" << jj << std::endl;
 	}
 	
-	if (iix>=iiy) {
-	  ortho->get_pot  (vpot, z, iix, iiy);
-	  ortho->get_force(vfrc, z, iix, iiy);
-	}
-	else {
-	  ortho->get_pot  (vpot, z, iiy, iix);
-	  ortho->get_force(vfrc, z, iiy, iix);
-	}
+	ortho->get_pot  (vpot, z, iix, iiy);
+	ortho->get_force(vfrc, z, iix, iiy);
 
 	
 	for (int iz=0; iz<imz; iz++) {
@@ -4420,21 +4397,15 @@ namespace BasisClasses
     // Construct the tensor
     for (int ix=0; ix<=nnmax; ix++) {
       
-      for (int iy=0; iy<=nmaxx; iy++) {
+      for (int iy=0; iy<=nnmax; iy++) {
       
 	for (int i=0; i<numgrid; i++) {
 
 	  double z = zmin + dz*i;
 
-	  if (ix>=iy) {
-	    ortho->get_pot  (vpot, z, ix, iy);
-	    ortho->get_force(vfrc, z, ix, iy);
-	    ortho->get_dens (vden, z, ix, iy);
-	  } else {
-	    ortho->get_pot  (vpot, z, iy, ix);
-	    ortho->get_force(vfrc, z, iy, ix);
-	    ortho->get_dens (vden, z, iy, ix);
-	  }
+	  ortho->get_pot  (vpot, z, ix, iy);
+	  ortho->get_force(vfrc, z, ix, iy);
+	  ortho->get_dens (vden, z, ix, iy);
 
 	  for (int n=0; n<nmaxz; n++){
 	    ret[ix][iy][n]["potential"](i) = vpot(n);
@@ -4520,7 +4491,7 @@ namespace BasisClasses
       throw std::runtime_error(sout.str());
     }
 
-    if (kz < 0 or kx >= nmaxz) {
+    if (kz < 0 or kz >= nmaxz) {
       std::ostringstream sout;
       sout << "Slab::index1D: z index [" << kz << "] must be in [0, "
 	   << nmaxz-1 << "]";

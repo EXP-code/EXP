@@ -2053,8 +2053,12 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
 		       const std::string cachename,
 		       const std::string CMAP,
 		       const std::string TYPE,
-		       bool VERBOSE)
+		       bool VERBOSE, double Lx, double Ly)
+  : Lx(Lx), Ly(Ly)
 {
+  if (!(Lx > 0.0 && Ly > 0.0) || !std::isfinite(Lx) || !std::isfinite(Ly))
+    throw std::invalid_argument("SLGridSlab: horizontal periods must be positive and finite");
+
   if (cachename.size()) slab_cache_name  = cachename;
   else throw std::runtime_error("SLGridSlab: you must specify a cachename");
   
@@ -2108,11 +2112,11 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
 
   table = table_ptr_2D(new table_ptr_1D [numk+1]);
   for (kx=0; kx<=numk; kx++)
-    table[kx] = table_ptr_1D(new TableSlab [kx+1]);
+    table[kx] = table_ptr_1D(new TableSlab [maxKy(kx)+1]);
 
-  if (mpi) {
+  if (mpi) mpi_setup();
 
-    mpi_setup();
+  if (mpi && mpi_numprocs > 1) {
 
     int totbad = 0;		// Accumulate total sledge error count
 
@@ -2125,7 +2129,7 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
       //
 
       for (kx=0; kx<=numk; kx++) {
-	for (ky=0; ky<=kx; ky++) {
+	for (ky=0; ky<=maxKy(kx); ky++) {
 	  MPI_Recv(&mpi_buf[0], mpi_bufsz, MPI_PACKED, 0,
 		   MPI_ANY_TAG, MPI_COMM_WORLD, &status);
     
@@ -2163,7 +2167,7 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
 
 				// Increment counters
 	    ky++;
-	    if (ky>kx) {
+	    if (ky>maxKy(kx)) {
 	      kx++;
 	      ky = 0;
 	    }
@@ -2207,7 +2211,7 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
 
 				// Increment counters
 	    ky++;
-	    if (ky>kx) {
+	    if (ky>maxKy(kx)) {
 	      kx++;
 	      ky = 0;
 	    }
@@ -2258,7 +2262,7 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
       //
 
       for (kx=0; kx<=numk; kx++) {
-	for (ky=0; ky<=kx; ky++) {
+	for (ky=0; ky<=maxKy(kx); ky++) {
 	  int position = mpi_pack_table(&table[kx][ky], kx, ky);
 	  for (worker=1; worker < mpi_numprocs; worker++)
 	    MPI_Send(&mpi_buf[0], position, MPI_PACKED, worker, 11, MPI_COMM_WORLD);
@@ -2296,7 +2300,7 @@ SLGridSlab::SLGridSlab(int NUMK, int NMAX, int NUMZ, double ZMAX,
     if (!ReadH5Cache()) {
 
       for (kx=0; kx<=numk; kx++) {
-	for (ky=0; ky<=kx; ky++) {
+	for (ky=0; ky<=maxKy(kx); ky++) {
 	  if (tbdbg) std::cerr << "Begin [" << kx << ", " << ky << "] . . ."
 			       << std::endl;
 	  compute_table(&(table[kx][ky]), kx, ky);
@@ -2396,8 +2400,8 @@ bool SLGridSlab::ReadH5Cache(void)
     if (not checkInt(numk,       "numk"))      return false;
     if (not checkInt(nmax,       "nmax"))      return false;
     if (not checkInt(numz,       "numz"))      return false;
-    if (not checkDbl(L,          "Lx"))        return false;
-    if (not checkDbl(L,          "Ly"))        return false;
+    if (not checkDbl(Lx,         "Lx"))        return false;
+    if (not checkDbl(Ly,         "Ly"))        return false;
     if (not checkDbl(zmax,       "zmax"))      return false;
     if (not checkDbl(ZBEG,       "ZBEG"))      return false;
     if (not checkDbl(ZEND,       "ZEND"))      return false;
@@ -2423,10 +2427,10 @@ bool SLGridSlab::ReadH5Cache(void)
     //
     table = table_ptr_2D(new table_ptr_1D [numk+1]);
     for (int kx=0; kx<=numk; kx++)
-      table[kx] = table_ptr_1D(new TableSlab [kx+1]);
+      table[kx] = table_ptr_1D(new TableSlab [maxKy(kx)+1]);
 
     for (int kx=0; kx<=numk; kx++) {
-      for (int ky=0; ky<=kx; ky++) {
+      for (int ky=0; ky<=maxKy(kx); ky++) {
 	std::ostringstream sout;
 	sout << kx << " " << ky;
 	auto arrays = harmonic.getGroup(sout.str());
@@ -2505,15 +2509,16 @@ void SLGridSlab::WriteH5Cache(void)
     file.createAttribute<std::string> ("profile",  HighFive::DataSpace::From(profile)).write(profile);
     file.createAttribute<std::string> ("producer", HighFive::DataSpace::From(producer)).write(producer);
     file.createAttribute<double>      ("Hprofile", HighFive::DataSpace::From(H)).write(H);
-    file.createAttribute<double>      ("Lx",       HighFive::DataSpace::From(L)).write(L);
-    file.createAttribute<double>      ("Ly",       HighFive::DataSpace::From(L)).write(L);
+    file.createAttribute<double>      ("Lx",       HighFive::DataSpace::From(Lx)).write(Lx);
+    file.createAttribute<double>      ("Ly",       HighFive::DataSpace::From(Ly)).write(Ly);
     std::vector<double> tolv(sledge_tol.begin(), sledge_tol.end());
     file.createAttribute("sledge_tol", tolv);
     file.createAttribute<int>         ("numk",     HighFive::DataSpace::From(numk)).write(numk);
     file.createAttribute<int>         ("nmax",     HighFive::DataSpace::From(nmax)).write(nmax);
     file.createAttribute<int>         ("numz",     HighFive::DataSpace::From(numz)).write(numz);
     file.createAttribute<double>      ("H",        HighFive::DataSpace::From(H)).write(H);
-    file.createAttribute<double>      ("L",        HighFive::DataSpace::From(L)).write(L);
+    if (Lx == Ly)
+      file.createAttribute<double>    ("L",        HighFive::DataSpace::From(Lx)).write(Lx);
     file.createAttribute<double>      ("zmax",     HighFive::DataSpace::From(ZBEG)).write(zmax);
     file.createAttribute<double>      ("ZBEG",     HighFive::DataSpace::From(ZBEG)).write(ZBEG);
     file.createAttribute<double>      ("ZEND",     HighFive::DataSpace::From(ZEND)).write(ZEND);
@@ -2523,7 +2528,7 @@ void SLGridSlab::WriteH5Cache(void)
     auto harmonic = file.createGroup("Harmonic");
 
     for (int kx=0; kx<=numk; kx++) {
-      for (int ky=0; ky<=kx; ky++) {
+      for (int ky=0; ky<=maxKy(kx); ky++) {
 	std::ostringstream sout;
 	sout << kx << " " << ky;
 	auto arrays = harmonic.createGroup(sout.str());
@@ -2581,11 +2586,7 @@ double SLGridSlab::get_pot(double x, int kx, int ky, int n, int which)
   if (which)
     x = mM->z_to_xi(x);
 
-  if (ky > kx) {
-    int hold = ky;
-    ky = kx;
-    kx = hold;
-  }
+  if (Lx == Ly && ky > kx) std::swap(kx, ky);
 
   int indx = (int)( (x-xmin)/dxi );
   if (indx<0) indx = 0;
@@ -2617,11 +2618,7 @@ double SLGridSlab::get_dens(double x, int kx, int ky, int n, int which)
   if (which)
     x = mM->z_to_xi(x);
 
-  if (ky > kx) {
-    int hold = ky;
-    ky = kx;
-    kx = hold;
-  }
+  if (Lx == Ly && ky > kx) std::swap(kx, ky);
 
   int indx = (int)( (x-xmin)/dxi );
   if (indx<0) indx = 0;
@@ -2652,11 +2649,7 @@ double SLGridSlab::get_force(double x, int kx, int ky, int n, int which)
   if (which)
     x = mM->z_to_xi(x);
 
-  if (ky > kx) {
-    int hold = ky;
-    ky = kx;
-    kx = hold;
-  }
+  if (Lx == Ly && ky > kx) std::swap(kx, ky);
 
   int indx = (int)( (x-xmin)/dxi );
   if (indx<1) indx = 1;
@@ -2688,7 +2681,7 @@ void SLGridSlab::get_pot(Eigen::MatrixXd& mat, double x, int which)
   if (which)			// Convert from z to x
     x = mM->z_to_xi(x);
 
-  int ktot = (numk+1)*(numk+2)/2;
+  int ktot = harmonicCount();
   mat.resize(ktot+1, nmax);
 
   int indx = (int)( (x-xmin)/dxi );
@@ -2702,7 +2695,7 @@ void SLGridSlab::get_pot(Eigen::MatrixXd& mat, double x, int which)
 
   int l=0;
   for (int kx=0; kx<=numk; kx++) {
-    for (int ky=0; ky<=kx; ky++) {
+    for (int ky=0; ky<=maxKy(kx); ky++) {
       sign2 = 1;
       for (int n=0; n<nmax; n++) {
 #ifdef USE_TABLE
@@ -2730,7 +2723,7 @@ void SLGridSlab::get_dens(Eigen::MatrixXd& mat, double x, int which)
   if (which)			// Convert from z to x
     x = mM->z_to_xi(x);
 
-  int ktot = (numk+1)*(numk+2)/2;
+  int ktot = harmonicCount();
   mat.resize(ktot+1, nmax);
 
   int indx = (int)( (x-xmin)/dxi );
@@ -2742,7 +2735,7 @@ void SLGridSlab::get_dens(Eigen::MatrixXd& mat, double x, int which)
   
   int l=0;
   for (int kx=0; kx<=numk; kx++) {
-    for (int ky=0; ky<=kx; ky++) {
+    for (int ky=0; ky<=maxKy(kx); ky++) {
       sign2 = 1;
       for (int n=0; n<nmax; n++) {
 #ifdef USE_TABLE
@@ -2770,7 +2763,7 @@ void SLGridSlab::get_force(Eigen::MatrixXd& mat, double x, int which)
   if (which)			// Convert from z to x
     x = mM->z_to_xi(x);
 
-  int ktot = (numk+1)*(numk+2)/2;
+  int ktot = harmonicCount();
   mat.resize(ktot+1, nmax);
 
   int indx = (int)( (x-xmin)/dxi );
@@ -2783,7 +2776,7 @@ void SLGridSlab::get_force(Eigen::MatrixXd& mat, double x, int which)
 
   int l=0;
   for (int kx=0; kx<=numk; kx++) {
-    for (int ky=0; ky<=kx; ky++) {
+    for (int ky=0; ky<=maxKy(kx); ky++) {
       sign2 = sign;
       for (int n=0; n<nmax; n++) {
 	mat(l, n) = fac * (
@@ -2801,8 +2794,6 @@ void SLGridSlab::get_force(Eigen::MatrixXd& mat, double x, int which)
 
 void SLGridSlab::get_pot(Eigen::VectorXd& vec, double x, int kx, int ky, int which)
 {
-  int hold;
-
   int sign=1, sign2;
   if (x<0) sign = -1;
   x = fabs(x);
@@ -2810,11 +2801,7 @@ void SLGridSlab::get_pot(Eigen::VectorXd& vec, double x, int kx, int ky, int whi
   if (which)			// Convert from z to x
     x = mM->z_to_xi(x);
 
-  if (ky > kx) {
-    hold = ky;
-    ky = kx;
-    kx = hold;
-  }
+  if (Lx == Ly && ky > kx) std::swap(kx, ky);
 
   vec.resize(nmax);
 
@@ -2850,6 +2837,8 @@ void SLGridSlab::get_pot(Eigen::VectorXd& vec, double x, int kx, int ky, int whi
 
 void SLGridSlab::get_dens(Eigen::VectorXd& vec, double x, int kx, int ky, int which)
 {
+  if (Lx == Ly && ky > kx) std::swap(kx, ky);
+
   int sign=1, sign2;
   if (x<0) sign = -1;
   x = fabs(x);
@@ -2892,8 +2881,6 @@ void SLGridSlab::get_dens(Eigen::VectorXd& vec, double x, int kx, int ky, int wh
 
 void SLGridSlab::get_force(Eigen::VectorXd& vec, double x, int kx, int ky, int which)
 {
-  int hold;
-
   int sign=1, sign2;
   if (x<0) sign = -1;
   x = fabs(x);
@@ -2901,11 +2888,7 @@ void SLGridSlab::get_force(Eigen::VectorXd& vec, double x, int kx, int ky, int w
   if (which)			// Convert from z to x
     x = mM->z_to_xi(x);
 
-  if (ky > kx) {
-    hold = ky;
-    ky = kx;
-    kx = hold;
-  }
+  if (Lx == Ly && ky > kx) std::swap(kx, ky);
 
   vec.resize(nmax);
 
@@ -2967,7 +2950,7 @@ void SLGridSlab::compute_table(struct TableSlab* table, int KX, int KY)
   double *pdef  = new double [NUM*N];
   double f, df;
 
-  KKZ = 2.0*M_PI/L * sqrt((double)(KX*KX + KY*KY));
+  KKZ = 2.0*M_PI * std::hypot(KX/Lx, KY/Ly);
 
 				// Even BC, inner has zero gradient
   f = slab->pot(cons[6]);
@@ -3355,7 +3338,7 @@ void SLGridSlab::compute_table_worker(void)
     double *pdef  = new double [NUM*N];
     double f, df;
 
-    KKZ = 2.0*M_PI/L * sqrt((double)(KX*KX + KY*KY));
+    KKZ = 2.0*M_PI * std::hypot(KX/Lx, KY/Ly);
 
 				// Even BC, inner has zero gradient
     f = slab->pot(cons[6]);
@@ -3769,7 +3752,7 @@ std::vector<Eigen::MatrixXd> SLGridSlab::orthoCheck(int num)
   double ximax = mM->z_to_xi( zmax);
 
   // Initialize the return matrices
-  std::vector<Eigen::MatrixXd> ret((numk+1)*(numk+2)/2);
+  std::vector<Eigen::MatrixXd> ret(harmonicCount());
   for (auto & v : ret) {
     v.resize(nmax, nmax);
     v.setZero();
@@ -3787,7 +3770,7 @@ std::vector<Eigen::MatrixXd> SLGridSlab::orthoCheck(int num)
 	    
     int indx = 0;
     for (int kx=0; kx<=numk; kx++) {
-      for (int ky=0; ky<=kx; ky++, indx++) {
+      for (int ky=0; ky<=maxKy(kx); ky++, indx++) {
 	
 	get_pot (vpot[tid], x, kx, ky, 0);	
 	get_dens(vden[tid], x, kx, ky, 0);

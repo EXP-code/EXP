@@ -73,7 +73,7 @@ SlabSL::SlabSL(Component* c0, const YAML::Node& conf) : Basis(c0, conf)
   // Make the Sturm-Liouville grid and basis functions
   //
   grid = std::make_shared<SLGridSlab>(nnmax, nmaxz, ngrid, zmax, cachename,
-				      cmap, type);
+				      cmap, type, false, Lx, Ly);
 
   // Test for basis consistency (will generate an exception if maximum
   // error is out of tolerance)
@@ -82,9 +82,7 @@ SlabSL::SlabSL(Component* c0, const YAML::Node& conf) : Basis(c0, conf)
   int kxw = 0, kyw = 0;
   auto test = grid->orthoCheck(10000);
   for (int kx=0, indx=0; kx<=nnmax; kx++) {
-    // We only need the lower triangle of the kx-ky plane since the
-    // basis is symmetric in kx and ky
-    for (int ky=0; ky<=kx; ky++, indx++) {
+    for (int ky=0; ky<=(Lx == Ly ? kx : nnmax); ky++, indx++) {
       for (int n1=0; n1<nmaxz; n1++) {
 	for (int n2=0; n2<nmaxz; n2++) {
 	  if (n1==n2) diff = fabs(test[indx](n1, n2) - 1.0);
@@ -541,18 +539,9 @@ void * SlabSL::determine_coefficients_thread(void * arg)
 				// Increment particle counter
     use[id]++;
 
-				// Truncate to box with sides in [0,1]
-    
-    if (cC->Pos(i, 0)<0.0)
-      cC->AddPos(i, 0,  Lx*floor(-cC->Pos(i, 0))/Lx + 1.0 );
-    else
-      cC->AddPos(i, 0, -Lx*floor(cC->Pos(i, 0))/Lx );
-    
-    if (cC->Pos(i, 1)<0.0)
-      cC->AddPos(i, 1,  Ly*floor(-cC->Pos(i, 1))/Ly + 1.0 );
-    else
-      cC->AddPos(i, 1, -Ly*floor(cC->Pos(i, 1))/Ly );
-    
+    // Wrap positions into the periodic slab.
+    cC->AddPos(i, 0, -Lx*std::floor(cC->Pos(i, 0)/Lx));
+    cC->AddPos(i, 1, -Ly*std::floor(cC->Pos(i, 1)/Ly));
 
 				// Recursion multipliers
     stepx = exp(-kfacX*cC->Pos(i, 0));
@@ -585,12 +574,7 @@ void * SlabSL::determine_coefficients_thread(void * arg)
 	  std::cerr << "Out of bounds: iiy=" << jj << std::endl;
 	}
 	
-	// We only populate the lower triangle of the kx-ky plane
-	// since the basis is symmetric in kx and ky
-	if (iix>=iiy)
-	  grid->get_pot(zpot[id], zz, iix, iiy);
-	else
-	  grid->get_pot(zpot[id], zz, iiy, iix);
+	grid->get_pot(zpot[id], zz, iix, iiy);
 
 	for (int iz=0; iz<imz; iz++) {
 	  expccof[id](ix, iy, iz) += mm*facx*facy*zpot[id][iz] * normXY;
@@ -747,14 +731,8 @@ void * SlabSL::determine_acceleration_and_potential_thread(void * arg)
 	  
 	  double zz = cC->Pos(i, 2);
 	  
-	  if (iix>=iiy) {
-	    grid->get_pot  (zpot[id], zz, iix, iiy);
-	    grid->get_force(zfrc[id], zz, iix, iiy);
-	  }
-	  else {
-	    grid->get_pot  (zpot[id], zz, iiy, iix);
-	    grid->get_force(zfrc[id], zz, iiy, iix);
-	  }
+	  grid->get_pot  (zpot[id], zz, iix, iiy);
+	  grid->get_force(zfrc[id], zz, iix, iiy);
 
 	
 	  for (int iz=0; iz<imz; iz++) {
@@ -914,11 +892,9 @@ void SlabSL::multistep_update(int from, int to, Component *c, int i, int id)
   double y = c->Pos(i, 1);
   double z = c->Pos(i, 2);
   
-  if (x<0.0)  x += Lx*(floor(x/Lx) + 1.0);
-  else        x -= Lx*floor(x/Lx);
+  x -= Lx*std::floor(x/Lx);
 
-  if (y<0.0)  y += Ly*(floor(y/Ly) + 1.0);
-  else        y -= Ly*floor(y/Ly);
+  y -= Ly*std::floor(y/Ly);
     
   // Recursion multipliers
   std::complex<double> stepx = std::exp(-kfacX*x);
@@ -941,8 +917,7 @@ void SlabSL::multistep_update(int from, int to, Component *c, int i, int id)
       int jj  = iy - nmaxy;
       int iiy = abs(jj);
 	
-      if (iix>=iiy) grid->get_pot(zpot[id], z, iix, iiy);
-      else          grid->get_pot(zpot[id], z, iiy, iix);
+      grid->get_pot(zpot[id], z, iix, iiy);
 
       for (int iz = 0; iz<imz; iz++) {
 	std::complex<double> val = mass*facx*facy*zpot[id][iz] * normXY;
@@ -1090,16 +1065,9 @@ void SlabSL::determine_fields_at_point
 	std::cerr << "Out of bounds: jj=" << jj << std::endl;
       }
       
-      if (iix>=iiy) {
-	grid->get_pot  (zpot[0], z, iix, iiy);
-	grid->get_dens (zden[0], z, iix, iiy);
-	grid->get_force(zfrc[0], z, iix, iiy);
-      }
-      else {
-	grid->get_pot  (zpot[0], z, iiy, iix);
-	grid->get_dens (zden[0], z, iiy, iix);
-	grid->get_force(zfrc[0], z, iiy, iix);
-      }
+      grid->get_pot  (zpot[0], z, iix, iiy);
+      grid->get_dens (zden[0], z, iix, iiy);
+      grid->get_force(zfrc[0], z, iix, iiy);
 	
       for (int iz=0; iz<imz; iz++) {
 	  

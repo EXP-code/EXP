@@ -284,6 +284,12 @@ private:
   
   int numk, nmax, numz;
   double zmax;
+  double Lx, Ly;
+
+  int maxKy(int kx) const { return Lx == Ly ? kx : numk; }
+  int harmonicCount() const {
+    return Lx == Ly ? (numk+1)*(numk+2)/2 : (numk+1)*(numk+1);
+  }
 
   double xmin, xmax, dxi;
 
@@ -452,7 +458,7 @@ public:
 	     const std::string cachename,
 	     const std::string coordmap="linear",
 	     const std::string type="isothermal",
-	     bool Verbose=false);
+	     bool Verbose=false, double Lx=L, double Ly=L);
 
   //! Backward-compatible constructor for legacy call sites
   SLGridSlab(int kmax, int nmax, int numz, double zmax,

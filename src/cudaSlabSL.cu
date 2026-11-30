@@ -19,7 +19,7 @@ __device__ __constant__
 int slabNumX, slabNumY, slabNumZ, slabNX, slabNY, slabNZ, slabNum;
 
 __device__ __constant__
-bool slabNoEven, slabNoOdd, slabFixed0;
+bool slabNoEven, slabNoOdd, slabFixed0, slabEqualPeriods;
 
 __device__ __constant__
 int slabCmap;
@@ -93,15 +93,28 @@ void testConstantsSlab()
   printf("-------------------------\n");
 }
 
+__device__
+int slabTextureOffset(int kx, int ky, int nmax)
+{
+  if (slabEqualPeriods) {
+    int hi = max(kx, ky);
+    int lo = min(kx, ky);
+    return 1 + (hi*(hi+1)/2 + lo)*nmax;
+  }
+
+  int width = max(slabNumX, slabNumY) + 1;
+  return 1 + (kx*width + ky)*nmax;
+}
+
 __global__
 void testFetchSlab(dArray<cudaTextureObject_t> T, dArray<cuFP_t> f,
 		   int kx, int ky, int j, int nmax, int numz)
 {
   const int n = blockDim.x * blockIdx.x + threadIdx.x;
-  const int l = 1 + kx*(kx+1)/2*(slabNumY+1) + j;
+  const int l = slabTextureOffset(kx, ky, nmax) + j;
 
 #if cuREAL == 4
-  if (n < numz) f._v[n] = tex1D<float>(T._v[l], n)*tex1D<float(T._v[0], n);
+  if (n < numz) f._v[n] = tex1D<float>(T._v[l], n)*tex1D<float>(T._v[0], n);
 #else
   if (n < numz) f._v[n] = int2_as_double(tex1D<int2>(T._v[l], n)) *
 		  int2_as_double(tex1D<int2>(T._v[0], n));
@@ -279,6 +292,10 @@ void SlabSL::initialize_constants()
 				    offset, cudaMemcpyHostToDevice),
 		 __FILE__, __LINE__, "Error copying slabValue0");
 
+  const bool equalPeriods = Lx == Ly;
+  cuda_safe_call(cudaMemcpyToSymbol(slabEqualPeriods, &equalPeriods, sizeof(bool)),
+                 __FILE__, __LINE__, "Error copying slabEqualPeriods");
+
   // Offset for slabL[0]
   offset = 0;		
   cuda_safe_call(cudaMemcpyToSymbol(slabL, &(z=Lx), sizeof(cuFP_t),
@@ -316,14 +333,9 @@ __global__ void wrapKernelSlab
 #endif
       cudaParticle & p = P._v[I._v[npart]];
       
-      // Truncate to box with sides in [0,1]
-      //
-      for (int k=0; k<2; k++) {
-	if (p.pos[k]<0.0)
-	  p.pos[k] += floor(-p.pos[k]) + 1.0;
-	else
-	  p.pos[k] += -floor(p.pos[k]);
-      }
+      // Wrap positions into the periodic slab.
+      for (int k=0; k<2; k++)
+        p.pos[k] -= slabL[k]*floor(p.pos[k]/slabL[k]);
     }
     // END: particle index limit
   }
@@ -361,15 +373,10 @@ __global__ void coefKernelSlab
 
       used._v[i] = p.mass;	// Mark particle as used
 
-      // Restore particles to the (Lx, Ly) slab
-      //
-      for (int k=0; k<2; k++) {
-	if (pos[k]<0.0)
-	  pos[k] += slabL[k]*(floor(-pos[k]/slabL[k]) + 1.0);
-	else
-	  pos[k] += -slabL[k]*floor(pos[k]/slabL[k]);
-      }
-    
+      // Multistep updates also call this kernel with unwrapped positions.
+      for (int k=0; k<2; k++)
+        pos[k] -= slabL[k]*floor(pos[k]/slabL[k]);
+
       // Wave number loop
       //
       const auto xx = CmplxT(0.0, slabDfac*pos[0]/slabL[0]); // Phase values
@@ -420,13 +427,7 @@ __global__ void coefKernelSlab
 
 	for (int jj=-slabNumY; jj<=slabNumY; jj++, Y*=sy) {
 
-	  // Compute the offset into the texture array for the (kx,
-	  // ky) pair.  The storage is the upper triangular part of
-	  // the (kx, ky) plane.
-	  //
-	  int kx = max(abs(ii), abs(jj));
-	  int ky = min(abs(ii), abs(jj));
-	  int offset = 1 + (kx*(kx+1)/2 + ky)*slabNumZ;
+	  int offset = slabTextureOffset(abs(ii), abs(jj), slabNumZ);
 
 	  // The vertical basis iteration
 	  //
@@ -549,7 +550,7 @@ forceKernelSlab(dArray<cudaParticle> P, dArray<int> I,
 
 	  int ky = abs(jj);	// Y index into texture array
 	  
-	  int offset = 1 + (kx*(kx+1)/2 + ky)*slabNumZ;
+	  int offset = slabTextureOffset(kx, ky, slabNumZ);
 
 	  for (int n=0; n<slabNumZ; n++) {
 
@@ -707,14 +708,12 @@ void SlabSL::determine_coefficients_cuda()
     slab_initialize_cuda();
     initialize_cuda_slab = false;
 
-    // Copy coordinate mapping
-    //
-    initialize_constants();
-    
     // Copy texture objects to device
     //
     t_d = tex;
   }
+
+  initialize_constants();
 
   std::cout << std::scientific;
 
@@ -852,7 +851,7 @@ void SlabSL::determine_coefficients_cuda()
     //
     cuS.resize_coefs(N, jmax, gridSize, sampT);
     
-    // Wrap the coordinates to the unit slab
+    // Wrap the coordinates to the periodic slab
     //
     wrapKernelSlab<<<gridSize, BLOCK_SIZE, 0, cs->stream>>>
       (toKernel(cs->cuda_particles), toKernel(cs->indx1), stride, cur);
@@ -1323,6 +1322,8 @@ void SlabSL::multistep_update_cuda()
   // The plan: for the current active level search above and below for
   // particles for correction to coefficient matrix
   //
+
+  initialize_constants();
 
   //! Sort the device vector by level changes
   auto chg = component->CudaSortLevelChanges();
