@@ -840,6 +840,12 @@ void SlabSL::determine_coefficients_cuda()
     //
     int sMemSize = BLOCK_SIZE * sizeof(CmplxT);
     
+    // Adjust cached storage, if necessary
+    //
+    cuS.resize_coefs(N, jmax, gridSize, sampT);
+    
+    // Capture the subsample iterators for the reduction
+    //
     std::vector<thrust::device_vector<CmplxT>::iterator> bm;
     if (requestSubsample) {
       for (int T=0; T<sampT; T++) {
@@ -847,10 +853,6 @@ void SlabSL::determine_coefficients_cuda()
       }
     }
 
-    // Adjust cached storage, if necessary
-    //
-    cuS.resize_coefs(N, jmax, gridSize, sampT);
-    
     // Wrap the coordinates to the periodic slab
     //
     wrapKernelSlab<<<gridSize, BLOCK_SIZE, 0, cs->stream>>>
