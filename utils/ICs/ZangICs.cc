@@ -36,7 +36,7 @@ main(int ac, char **av)
   std::string  bodyfile;	// Output file
   unsigned     seed;		// Will be inialized by /dev/random if
 				// not set on the command line
-  unsigned hdf5_filter = 1;	// HDF5 filter ID (1 = GZIP, 2 = SZIP, 3 = SHUFFLE only)
+  unsigned hdf5_filter = 1;	// HDF5 filter ID (1 = GZIP, 2 = SHUFFLE only, 3 = FLETCHER32, 4 = SZIP)
   bool hdf5_output = true;	// Write HDF5 output by default
   bool hdf5_double = false;	// Write HDF5 output in double precision
 
@@ -51,7 +51,7 @@ main(int ac, char **av)
     ("5,hdf5",    "Write HDF5 phase-space output (default)")
     ("A,ascii",   "Write old-style ASCII output (default is HDF5)")
     ("8,double",  "Use float64 HDF5 output (default is float32)")
-    ("Z,filter", "HDF5 filter ID (default: 1 = GZIP)",
+    ("Z,filter", "HDF5 filter ID: 1=GZIP (default), 2=SHUFFLE only, 3=FLETCHER32, 4=SZIP, 307=BZIP2, 32001=BLOSC, 32004=LZ4",
      cxxopts::value<unsigned>(hdf5_filter)->default_value("1"))
     ("N,number",  "Number of particles to generate",
      cxxopts::value<int>(N)->default_value("100000"))

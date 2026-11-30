@@ -83,7 +83,7 @@ main(int argc, char **argv)
     ("P,no-paired","Do not use paired sampling")
     ("v,verbose",  "Verbose output")
     ("8,double",   "Use double precision for HDF5 output (default is float)")
-    ("f,filter",   "HDF5 filter ID to use (default: 1 = GZIP)", cxxopts::value<unsigned>(filter_id)->default_value("1"))
+    ("f,filter",   "HDF5 filter ID: 1=GZIP (default), 2=SHUFFLE only, 3=FLETCHER32, 4=SZIP, 307=BZIP2, 32001=BLOSC, 32004=LZ4", cxxopts::value<unsigned>(filter_id)->default_value("1"))
     ("N,number",   "Number of bodies",
      cxxopts::value<int>(Num_particles)->default_value("10000"))
     ("nauxint",    "Number of auxiliary integer fields",

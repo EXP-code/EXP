@@ -229,7 +229,7 @@ main(int ac, char **av)
     ("5,hdf5", "Write HDF5 phase-space output (default)")
     ("A,ascii", "Write old-style ASCII output (default is HDF5)")
     ("8,double", "Use float64 HDF5 output (default is float32)")
-    ("f,filter", "HDF5 filter ID (default: 1 = GZIP)",
+    ("f,filter", "HDF5 filter ID: 1=GZIP (default), 2=SHUFFLE only, 3=FLETCHER32, 4=SZIP, 307=BZIP2, 32001=BLOSC, 32004=LZ4",
      cxxopts::value<unsigned>(hdf5_filter)->default_value("1"))
     ("cachefile", "The cache file for the cylindrical basis",
      cxxopts::value<string>(cachefile)->default_value(".eof_2d_cache"))
