@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 #include <array>
+#include <iostream>
 
 #include <highfive/H5DataSet.hpp>
 #include <highfive/H5DataSpace.hpp>
@@ -48,15 +49,67 @@ namespace EXP
       return result;
     }
 
+    //! Human-readable name for a supported filter ID, or nullptr if
+    //! the ID is not supported by ParticleHDF5.
+    inline const char* filter_name(unsigned filter)
+    {
+      switch (filter) {
+      case 1:     return "GZIP (DEFLATE)";
+      case 2:     return "SZIP";
+      case 3:     return "SHUFFLE (no compression)";
+      case 4:     return "FLETCHER32 (checksum, no compression)";
+      case 307:   return "BZIP2";
+      case 32001: return "BLOSC";
+      case 32004: return "LZ4";
+      default:    return nullptr;
+      }
+    }
+
+    //! Check a filter ID at option-parse time and return the filter
+    //! to use.  An ID that ParticleHDF5 does not support, or a filter
+    //! that is not available in this HDF5 library or on
+    //! HDF5_PLUGIN_PATH, is replaced by GZIP (1), or by SHUFFLE only
+    //! (3) in the unlikely case that this HDF5 has no GZIP.  A warning
+    //! is printed to std::cerr when warn is true (pass myid==0).
+    inline unsigned check_filter(unsigned filter, bool warn = true)
+    {
+      const unsigned fallback = H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0 ? 1 : 3;
+
+      const char* name = filter_name(filter);
+      if (name == nullptr) {
+	if (warn)
+	  std::cerr << "**** WARNING: HDF5 filter ID " << filter << " is not supported."
+		    << "  Supported IDs are 1 (GZIP), 2 (SZIP), 3 (SHUFFLE),"
+		    << " 4 (FLETCHER32), 307 (BZIP2), 32001 (BLOSC), 32004 (LZ4)."
+		    << std::endl
+		    << "**** WARNING: using filter " << fallback << " ("
+		    << filter_name(fallback) << ") instead." << std::endl;
+	return fallback;
+      }
+
+      if (H5Zfilter_avail(static_cast<H5Z_filter_t>(filter)) > 0) return filter;
+
+      if (warn)
+	std::cerr << "**** WARNING: HDF5 filter " << filter << " (" << name << ")"
+		  << " is not available in this HDF5 build or on HDF5_PLUGIN_PATH."
+		  << std::endl
+		  << "**** WARNING: using filter " << fallback << " ("
+		  << filter_name(fallback) << ") instead." << std::endl;
+      return fallback;
+    }
+
     //! Create a HighFive::DataSetCreateProps object with chunking and
     //! optional filter.
     inline HighFive::DataSetCreateProps properties(hsize_t size, unsigned filter)
     {
-      if (size == 0) throw std::invalid_argument("ParticleHDF5: cannot write an empty particle file");
-
       HighFive::DataSetCreateProps props;
-      // chunk size is min(size, 256kB) but at least 1kB
-      props.add(HighFive::Chunking({std::min<hsize_t>(size, std::min<hsize_t>(262144, std::max<hsize_t>(1024, size)))}));
+
+      // An empty particle file has zero-length datasets, which cannot
+      // be chunked or filtered; store them contiguously
+      if (size == 0) return props;
+
+      // Chunk length (in elements, not bytes) is min(size, 262144)
+      props.add(HighFive::Chunking({std::min<hsize_t>(size, 262144)}));
       if (filter != 4 && filter != 32001) props.add(HighFive::Shuffle());
       
       // We could use HighFive::Deflate(level) for GZIP, but we want
@@ -78,35 +131,41 @@ namespace EXP
       // The filter options are specific to each filter type, see the HDF5 documentation for details.
       //
       hid_t plist = props.getId();
+      auto set_filter = [plist, filter](size_t nelmts, const unsigned* values)
+      {
+	if (H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, nelmts, values) < 0)
+	  throw std::runtime_error("ParticleHDF5: could not add HDF5 filter " +
+				   std::to_string(filter) + " to the dataset properties");
+      };
       switch (filter) {
       case 1:
       case 307:
 	{
 	  const unsigned level = 5;
-	  H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, 1, &level);
+	  set_filter(1, &level);
 	  break;
 	}
       case 2:
 	{
 	  const unsigned options[] = {141, 16};
-	  H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, 2, options);
+	  set_filter(2, options);
 	  break;
 	}
       case 3:
 	return props;                 // shuffle only, no compression
       case 4:
-	H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, 0, nullptr);
+	set_filter(0, nullptr);
 	return props;
       case 32004:
 	{
 	  const unsigned options[] = {0};
-	  H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, 1, options);
+	  set_filter(1, options);
 	  break;
 	}
       case 32001:
 	{
 	  const unsigned options[] = {0, 0, 0, 0, 5, 1, 1};
-	  H5Pset_filter(plist, filter, H5Z_FLAG_OPTIONAL, 7, options);
+	  set_filter(7, options);
 	  break;
 	}
       default:
@@ -127,8 +186,7 @@ namespace EXP
 		      const std::optional<std::vector<unsigned long>>& index,
 		      unsigned filter)
     {
-      const auto count = m.size();
-      if (count == 0) return;
+      const auto count = m.size();	// zero writes a valid, empty file
       if (count > static_cast<size_t>(std::numeric_limits<int>::max()))
         throw std::overflow_error("ParticleHDF5: particle count exceeds the file format limit");
       if (x.size() != count || y.size() != count || z.size() != count ||
@@ -177,46 +235,6 @@ namespace EXP
       write(filename, m, x, y, z, u, v, w, auxi, auxf, std::nullopt, filter);
     }
 
-    //! Write a particle phase-space file from an interleaved [m,x,y,z,u,v,w] buffer.
-    template <typename T>
-    inline void write_interleaved(const std::string& filename,
-				  const std::vector<double>& particles,
-				  int num_aux_ints, int num_aux_floats,
-				  unsigned filter)
-    {
-      if (particles.empty()) return;
-      if (particles.size() % 7 != 0)
-	throw std::invalid_argument("ParticleHDF5: interleaved phase-space buffer must have a multiple-of-7 length");
-      if (num_aux_ints < 0 || num_aux_floats < 0)
-	throw std::invalid_argument("ParticleHDF5: auxiliary field counts must be non-negative");
-
-      const auto count = particles.size() / 7;
-      const int n = static_cast<int>(count);
-
-      HighFive::File file(filename, HighFive::File::ReadWrite | HighFive::File::Create | HighFive::File::Truncate);
-      file.createAttribute<int>("num_particles", HighFive::DataSpace::From(n)).write(n);
-      file.createAttribute<int>("num_aux_ints", HighFive::DataSpace::From(num_aux_ints)).write(num_aux_ints);
-      file.createAttribute<int>("num_aux_floats", HighFive::DataSpace::From(num_aux_floats)).write(num_aux_floats);
-
-      auto group = file.createGroup("particles");
-      auto props = properties(count, filter);
-
-      static constexpr std::array<const char*, 7> names = {"m", "x", "y", "z", "u", "v", "w"};
-      std::vector<T> field(count);
-      for (size_t col = 0; col < names.size(); ++col) {
-	for (size_t i = 0; i < count; ++i) field[i] = static_cast<T>(particles[7*i + col]);
-	group.createDataSet(names[col], field, props);
-      }
-
-      std::vector<int> auxi(count, 0);
-      for (int j = 0; j < num_aux_ints; ++j)
-	group.createDataSet("aux_int_" + std::to_string(j), auxi, props);
-
-      std::vector<T> auxf(count, 0);
-      for (int j = 0; j < num_aux_floats; ++j)
-	group.createDataSet("aux_float_" + std::to_string(j), auxf, props);
-    }
-
     //! Read this rank's portion of an evolved halo body file, in HDF5 or ASCII.
     template <typename Particle>
     inline int read_halo(const std::string& filename, std::vector<Particle>& particles,
@@ -246,7 +264,7 @@ namespace EXP
 
       int total = 0, ni = 0, nd = 0;
       auto validate_header = [&] {
-        if (total <= 0 || ni < 0 || nd < 0)
+        if (total < 0 || ni < 0 || nd < 0)
           throw std::runtime_error("invalid halo body file header: " + path);
       };
 
@@ -320,71 +338,139 @@ namespace EXP
       return total;
     }
 
-    //! Collect rank-local phase space records and have rank zero write one file.
+    //! Collect rank-local phase space records and have rank zero write
+    //! one file.
+    //!
+    //! The records are gathered and written one phase-space column at a
+    //! time, so rank zero holds at most one column of the full particle
+    //! set (8 bytes per particle, plus 4 more for a float32 copy) rather
+    //! than all seven (56 bytes per particle).  Ranks with no particles
+    //! are fine, and if no rank has any particles a valid, empty file
+    //! (num_particles = 0) is written.  If rank zero cannot write the
+    //! file, it reports the error and the run is stopped with
+    //! MPI_Abort.  MPI must be initialized: EXP IC generators that call
+    //! this are always MPI programs.
     inline void gather_and_write(const std::string& filename,
 				 const std::vector<std::array<double, 7>>& local,
 				 int num_aux_ints, int num_aux_floats,
 				 unsigned filter, bool double_precision,
 				 MPI_Comm comm = MPI_COMM_WORLD)
     {
-      // Check if MPI is initialized
+      // This is an MPI-only path
       //
       int is_init = 0;
       MPI_Initialized(&is_init);
+      if (not is_init)
+	throw std::logic_error("ParticleHDF5::gather_and_write: MPI is not initialized");
 
-      // Gather the local counts to rank 0 only if MPI is initialized, otherwise just use the local data
-      //
-      if (is_init) {
-        int myid = 0, ranks = 1;
-        MPI_Comm_rank(comm, &myid);
-        MPI_Comm_size(comm, &ranks);
+      if (num_aux_ints < 0 || num_aux_floats < 0)
+	throw std::invalid_argument("ParticleHDF5: auxiliary field counts must be non-negative");
 
-        // The file schema uses an int for the particle count. Gather in
-        // units of whole records so MPI offsets use that same limit.
-        constexpr unsigned long long max_particles = std::numeric_limits<int>::max();
-        const unsigned long long local_size = std::min<unsigned long long>(local.size(), max_particles + 1);
-        unsigned long long total = 0;
-        MPI_Allreduce(&local_size, &total, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, comm);
-        if (total > max_particles)
-          throw std::overflow_error("ParticleHDF5: particle count exceeds the file format limit");
-        if (total == 0) return;
+      int myid = 0, ranks = 1;
+      MPI_Comm_rank(comm, &myid);
+      MPI_Comm_size(comm, &ranks);
 
-        const int local_count = static_cast<int>(local_size);
-        std::vector<int> counts(myid == 0 ? ranks : 0);
-        MPI_Gather(&local_count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+      // The file schema uses an int for the particle count, so the
+      // per-column Gatherv counts and offsets (in doubles) fit in an
+      // int as well.
+      constexpr unsigned long long max_particles = std::numeric_limits<int>::max();
+      const unsigned long long local_size = std::min<unsigned long long>(local.size(), max_particles + 1);
+      unsigned long long total = 0;
+      MPI_Allreduce(&local_size, &total, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, comm);
+      if (total > max_particles)
+	throw std::overflow_error("ParticleHDF5: particle count exceeds the file format limit");
+      // total == 0 falls through and writes a valid, empty file
 
-        std::vector<int> offsets;
-        std::vector<double> received;
-        if (myid == 0) {
-          offsets.resize(ranks);
-          int offset = 0;
-          for (int i=0; i<ranks; ++i) {
-            offsets[i] = offset;
-            offset += counts[i];
-          }
-          received.resize(7 * static_cast<size_t>(total));
-        }
+      const int local_count = static_cast<int>(local_size);
+      const size_t count = static_cast<size_t>(total);
+      std::vector<int> counts(myid == 0 ? ranks : 0), offsets;
+      MPI_Gather(&local_count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
 
-        static_assert(sizeof(std::array<double, 7>) == 7 * sizeof(double));
-        MPI_Datatype record;
-        MPI_Type_contiguous(7, MPI_DOUBLE, &record);
-        MPI_Type_commit(&record);
-        MPI_Gatherv(local.data(), local_count, record, received.data(),
-                    counts.data(), offsets.data(), record, 0, comm);
-        MPI_Type_free(&record);
+      if (myid == 0) {
+	offsets.resize(ranks);
+	int offset = 0;
+	for (int i=0; i<ranks; ++i) {
+	  offsets[i] = offset;
+	  offset += counts[i];
+	}
+      }
 
-	if (myid != 0) return;
+      // Root opens the file and creates the group.  Any failure is
+      // remembered and the root keeps taking part in the collectives
+      // (without writing) so that the other ranks do not hang.
+      std::string error;
+      std::optional<HighFive::File> file;
+      std::optional<HighFive::Group> group;
+      std::optional<HighFive::DataSetCreateProps> props;
 
-	// Write the gathered data to the HDF5 file
-	//
-	if (double_precision) write_interleaved<double>(filename, received, num_aux_ints, num_aux_floats, filter);
-	else                  write_interleaved<float >(filename, received, num_aux_ints, num_aux_floats, filter);
-	
-      } else {
-	// Write the local/only data to the HDF5 file
-	//
-	if (double_precision) write<double>(filename, local, num_aux_ints, num_aux_floats, filter);
-	else                  write<float >(filename, local, num_aux_ints, num_aux_floats, filter);
+      auto attempt = [&](auto&& action) {
+	if (myid != 0 || !error.empty()) return;
+	try { action(); }
+	catch (const std::exception& e) { error = e.what(); }
+      };
+
+      attempt([&] {
+	file.emplace(filename, HighFive::File::ReadWrite | HighFive::File::Create | HighFive::File::Truncate);
+	const int n = static_cast<int>(count);
+	file->createAttribute<int>("num_particles", HighFive::DataSpace::From(n)).write(n);
+	file->createAttribute<int>("num_aux_ints", HighFive::DataSpace::From(num_aux_ints)).write(num_aux_ints);
+	file->createAttribute<int>("num_aux_floats", HighFive::DataSpace::From(num_aux_floats)).write(num_aux_floats);
+	group.emplace(file->createGroup("particles"));
+	props.emplace(properties(count, filter));
+      });
+
+      static constexpr std::array<const char*, 7> names = {"m", "x", "y", "z", "u", "v", "w"};
+      std::vector<double> send(local_count), column(myid == 0 ? count : 0);
+      for (size_t col = 0; col < names.size(); ++col) {
+	for (int i = 0; i < local_count; ++i) send[i] = local[i][col];
+	MPI_Gatherv(send.data(), local_count, MPI_DOUBLE, column.data(),
+		    counts.data(), offsets.data(), MPI_DOUBLE, 0, comm);
+
+	attempt([&] {
+	  if (double_precision)
+	    group->createDataSet(names[col], column, *props);
+	  else
+	    group->createDataSet(names[col], std::vector<float>(column.begin(), column.end()), *props);
+	});
+      }
+
+      // Release the column buffers before writing the auxiliary fields
+      std::vector<double>().swap(column);
+      std::vector<double>().swap(send);
+
+      attempt([&] {
+	if (num_aux_ints > 0) {
+	  std::vector<int> auxi(count, 0);
+	  for (int j = 0; j < num_aux_ints; ++j)
+	    group->createDataSet("aux_int_" + std::to_string(j), auxi, *props);
+	}
+	if (num_aux_floats > 0) {
+	  if (double_precision) {
+	    std::vector<double> auxf(count, 0);
+	    for (int j = 0; j < num_aux_floats; ++j)
+	      group->createDataSet("aux_float_" + std::to_string(j), auxf, *props);
+	  } else {
+	    std::vector<float> auxf(count, 0);
+	    for (int j = 0; j < num_aux_floats; ++j)
+	      group->createDataSet("aux_float_" + std::to_string(j), auxf, *props);
+	  }
+	}
+	file->flush();
+      });
+
+      // Close the file on root before reporting the outcome
+      group.reset();
+      file.reset();
+
+      // Share root's outcome and stop the run if the write failed
+      int failed = error.empty() ? 0 : 1;
+      MPI_Bcast(&failed, 1, MPI_INT, 0, comm);
+      if (failed) {
+	if (myid == 0)
+	  std::cerr << "**** ParticleHDF5: FAILED to write phase-space file <"
+		    << filename << ">: " << error << std::endl
+		    << "**** ParticleHDF5: stopping the run" << std::endl;
+	MPI_Abort(comm, 1);
       }
     }
 
