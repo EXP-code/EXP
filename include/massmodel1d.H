@@ -1,8 +1,17 @@
 #ifndef _massmodel1d_H
 #define _massmodel1d_H
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <complex>
+#include <map>
+#include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <vector>
 
 #include "massmodel.H"
 #include "biorth1d.H"
