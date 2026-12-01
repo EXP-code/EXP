@@ -79,6 +79,25 @@
     @param value0 is the coefficient of the k=0, n=0 background for
     fixed0=true.
 
+    @param freeze0 freezes the k=0 (kx=ky=0) field at its first
+    evaluation from the particles, while the k!=0 terms stay self
+    consistent.  Values:
+      - none (default, or false): no freezing
+      - n0   (or true): set value0 to the measured (k=0, n=0)
+        coefficient and turn on fixed0; the other k=0 terms are zero,
+        exactly as for fixed0 with that value0
+      - all: keep every measured k=0 coefficient (all n) fixed at its
+        first value, e.g. when the basis and the model used for the
+        initial conditions do not match exactly
+    The frozen values are written by the root process to the YAML file
+    freeze0file and read back (and broadcast) on a restart, so that a
+    restarted run uses the same frozen field.  freeze0 overrides fixed0
+    and value0, and is ignored if self_consistent=false.  The measured
+    coefficients (and so the coefficient output) are not altered.
+
+    @param freeze0file is the name of that file (default:
+    <outdir>SlabSL.freeze0.<component name>.<runtag>.yml).
+
     @param cachename is the name of the basis cache file.  This is a
     required parameter.
 */
@@ -120,6 +139,25 @@ private:
 
   //! Basis control flags
   bool no_even = false, no_odd = false, zero_coefs = true, fixed0 = false;
+  //@}
+
+  //@{
+  //! Freeze the k=0 field at its first evaluation (see freeze0 above)
+  enum class Freeze0 { none, n0, all };
+  Freeze0 freeze0 = Freeze0::none;
+  bool freeze0_pending = false;			// true until captured or restored
+  std::vector<std::complex<double>> coefs0;	// frozen k=0 coefficients, n=0..nmaxz-1
+  std::string freeze0file;
+  static std::string freeze0Name(Freeze0 m);
+  //! Capture the k=0 coefficients from expccof[0] (all ranks)
+  void freeze0Capture();
+  //! Read the state file on a restart (root reads, then broadcast)
+  bool freeze0Restore();
+  //! Write the state file (root only)
+  void freeze0Write();
+  //! True if the all-n frozen k=0 coefficients are in effect
+  bool frozenAll() const
+  { return freeze0 == Freeze0::all and not freeze0_pending; }
   //@}
 
   int imx, imy, imz, jmax, nnmax;

@@ -1,5 +1,8 @@
 #include <filesystem>
 #include <cmath>
+#include <iomanip>
+#include <fstream>
+#include <algorithm>
 
 #include "expand.H"
 
@@ -24,6 +27,8 @@ SlabSL::valid_keys = {
   "nint",
   "value0",
   "fixed0",
+  "freeze0",
+  "freeze0file",
   "no_even",
   "no_odd",
   "samplesz",
@@ -169,7 +174,158 @@ SlabSL::SlabSL(Component* c0, const YAML::Node& conf) : Basis(c0, conf)
     expccofN[i] -> setZero();
     expccofL[i] -> setZero();
   }
-    
+
+  // Freeze the k=0 field at its first evaluation (or restore it on a
+  // restart)
+  //
+  if (freeze0 != Freeze0::none) {
+    if (not self_consistent) {
+      if (myid==0)
+	std::cout << "---- SlabSL: freeze0=" << freeze0Name(freeze0)
+		  << " is ignored because self_consistent=false" << std::endl;
+      freeze0 = Freeze0::none;
+    } else {
+      if (freeze0file.size()==0)
+	freeze0file = outdir + "SlabSL.freeze0." + component->name + "." + runtag + ".yml";
+      if (fixed0 and myid==0)
+	std::cout << "---- SlabSL: freeze0=" << freeze0Name(freeze0)
+		  << " overrides fixed0/value0 (value0=" << value0 << " ignored)" << std::endl;
+      fixed0 = false;		// live k=0 until the first evaluation
+      freeze0_pending = true;
+      coefs0.assign(nmaxz, 0.0);
+      if (restart) {
+	if (freeze0Restore()) freeze0_pending = false;
+      }
+      if (freeze0_pending and myid==0)
+	std::cout << "---- SlabSL: freeze0=" << freeze0Name(freeze0)
+		  << ": the k=0 field will be frozen at the first coefficient evaluation"
+		  << " and saved to <" << freeze0file << ">" << std::endl;
+    }
+  }
+}
+
+std::string SlabSL::freeze0Name(Freeze0 m)
+{
+  switch (m) {
+  case Freeze0::n0:  return "n0";
+  case Freeze0::all: return "all";
+  default:           return "none";
+  }
+}
+
+void SlabSL::freeze0Capture()
+{
+  // expccof[0] holds the complete, MPI-reduced coefficients here, so it
+  // is identical on all ranks and no broadcast is needed
+  //
+  for (int iz=0; iz<nmaxz; iz++) coefs0[iz] = expccof[0](nmaxx, nmaxy, iz);
+
+  if (freeze0 == Freeze0::n0) {
+    value0 = coefs0[0].real();
+    fixed0 = true;
+  }
+  freeze0_pending = false;
+
+  if (myid==0) {
+    std::cout << "---- SlabSL: freeze0=" << freeze0Name(freeze0)
+	      << ": k=0 field frozen at T=" << tnow;
+    if (freeze0 == Freeze0::n0)
+      std::cout << ", value0=" << std::setprecision(12) << value0
+		<< " (fixed0 on; k=0, n>0 terms zero)";
+    else
+      std::cout << ", all " << nmaxz << " k=0 coefficients";
+    std::cout << std::endl << "---- SlabSL: k=0 coefficients [n: real imag]:";
+    for (int iz=0; iz<nmaxz; iz++)
+      std::cout << " " << iz << ": " << std::setprecision(10)
+		<< coefs0[iz].real() << " " << coefs0[iz].imag() << ";";
+    std::cout << std::endl;
+    if (std::abs(coefs0[0].imag()) > 1.0e-8*std::abs(coefs0[0].real()))
+      std::cout << "---- SlabSL: WARNING: Im c(0,0,0) is not negligible" << std::endl;
+    freeze0Write();
+  }
+}
+
+void SlabSL::freeze0Write()
+{
+  std::ofstream out(freeze0file);
+  if (not out) {
+    std::cout << "---- SlabSL: WARNING: could not write <" << freeze0file
+	      << ">; a restart will re-measure the frozen k=0 field" << std::endl;
+    return;
+  }
+  out << std::setprecision(17)
+      << "# SlabSL freeze0 state: written by EXP when the k=0 field was\n"
+      << "# frozen and read back on a restart.  Do not edit.\n"
+      << "runtag: "    << runtag << "\n"
+      << "component: " << component->name << "\n"
+      << "mode: "      << freeze0Name(freeze0) << "\n"
+      << "time: "      << tnow << "\n"
+      << "nmaxz: "     << nmaxz << "\n"
+      << "value0: "    << coefs0[0].real() << "\n"
+      << "coefs0_real: [";
+  for (int iz=0; iz<nmaxz; iz++) out << (iz ? ", " : "") << coefs0[iz].real();
+  out << "]\ncoefs0_imag: [";
+  for (int iz=0; iz<nmaxz; iz++) out << (iz ? ", " : "") << coefs0[iz].imag();
+  out << "]\n";
+}
+
+bool SlabSL::freeze0Restore()
+{
+  // Root reads and checks the file; the result is broadcast
+  //
+  int ok = 0;
+  std::vector<double> buf(2*nmaxz + 1, 0.0);
+
+  if (myid==0) {
+    std::string why;
+    if (not std::filesystem::exists(freeze0file)) {
+      why = "file not found";
+    } else {
+      try {
+	YAML::Node node = YAML::LoadFile(freeze0file);
+	std::string mode = node["mode"].as<std::string>();
+	int nz = node["nmaxz"].as<int>();
+	auto re = node["coefs0_real"].as<std::vector<double>>();
+	auto im = node["coefs0_imag"].as<std::vector<double>>();
+	if (mode != freeze0Name(freeze0))
+	  why = "mode " + mode + " in the file differs from freeze0=" + freeze0Name(freeze0);
+	else if (nz != nmaxz or int(re.size()) != nmaxz or int(im.size()) != nmaxz)
+	  why = "nmaxz in the file differs from this run";
+	else {
+	  for (int iz=0; iz<nmaxz; iz++) { buf[2*iz] = re[iz]; buf[2*iz+1] = im[iz]; }
+	  buf[2*nmaxz] = node["time"].as<double>();
+	  ok = 1;
+	}
+      }
+      catch (const std::exception& e) {
+	why = std::string("parse error: ") + e.what();
+      }
+    }
+    if (not ok)
+      std::cout << "---- SlabSL: WARNING: restart with freeze0=" << freeze0Name(freeze0)
+		<< " but <" << freeze0file << "> is not usable (" << why
+		<< "); the k=0 field will be re-measured at the first evaluation" << std::endl;
+  }
+
+  MPI_Bcast(&ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
+  if (not ok) return false;
+  MPI_Bcast(buf.data(), buf.size(), MPI_DOUBLE, 0, MPI_COMM_WORLD);
+
+  for (int iz=0; iz<nmaxz; iz++) coefs0[iz] = {buf[2*iz], buf[2*iz+1]};
+  if (freeze0 == Freeze0::n0) {
+    value0 = coefs0[0].real();
+    fixed0 = true;
+  }
+
+  if (myid==0) {
+    std::cout << "---- SlabSL: restart: freeze0=" << freeze0Name(freeze0)
+	      << ": k=0 field restored from <" << freeze0file << "> (frozen at T="
+	      << buf[2*nmaxz] << ")";
+    if (freeze0 == Freeze0::n0)
+      std::cout << ", value0=" << std::setprecision(12) << value0 << " (fixed0 on)";
+    std::cout << std::endl;
+  }
+  return true;
 }
 
 SlabSL::~SlabSL()
@@ -202,6 +358,17 @@ void SlabSL::initialize()
     if (conf["type" ])          type        = conf["type" ].as<std::string>();
     if (conf["value0"])         value0      = conf["value0"].as<double>();
     if (conf["fixed0"])         fixed0      = conf["fixed0"].as<bool>();
+    if (conf["freeze0file"])    freeze0file = conf["freeze0file"].as<std::string>();
+    if (conf["freeze0"]) {
+      std::string v = conf["freeze0"].as<std::string>();
+      std::transform(v.begin(), v.end(), v.begin(),
+		     [](unsigned char c){ return std::tolower(c); });
+      if      (v=="none" or v=="false" or v=="no" or v=="off") freeze0 = Freeze0::none;
+      else if (v=="n0"   or v=="true"  or v=="yes" or v=="on") freeze0 = Freeze0::n0;
+      else if (v=="all")                                       freeze0 = Freeze0::all;
+      else
+	throw std::runtime_error("SlabSL: freeze0 must be one of none, n0 (true), all; got '" + v + "'");
+    }
     if (conf["no_even"])        no_even     = conf["no_even"].as<bool>();
     if (conf["no_odd"])         no_odd      = conf["no_odd"].as<bool>();
     if (conf["orthochk"])       orthochk    = conf["orthochk"].as<bool>();
@@ -474,6 +641,12 @@ void SlabSL::determine_coefficients(void)
   //
   if (multistep and mlevel==multistep) {
      compute_multistep_coefficients();
+  }
+
+  // Freeze the k=0 field at the first complete evaluation (freeze0)
+  //
+  if (freeze0_pending and (multistep==0 or mlevel==multistep)) {
+    freeze0Capture();
   }
 
   // Only used if self_consistent is false to ensure that coefficients
@@ -752,6 +925,11 @@ void * SlabSL::determine_acceleration_and_potential_thread(void * arg)
 		fac  = 0.0;
 		facf = 0.0;
 	      }
+	    }
+	    // Frozen k=0 coefficients, all n (freeze0=all)
+	    else if (ii==0 and jj==0 and frozenAll()) {
+	      fac  = facx*facy*zpot[id][iz]*coefs0[iz] * normXY;
+	      facf = facx*facy*zfrc[id][iz]*coefs0[iz] * normXY;
 	    }
 	    // Self consistent
 	    else if (self_consistent) {
