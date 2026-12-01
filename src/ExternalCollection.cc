@@ -280,3 +280,16 @@ void ExternalCollection::finish()
   for (auto p : force_list) p->finish(); 
 }
 
+void ExternalCollection::stepEnd()
+{
+  for (auto ext : force_list) {
+    if (not ext->wantStepEnd(tnow)) continue;
+#if HAVE_LIBCUDA==1
+    // Non-cuda-aware forces read the host copy of the particles
+    if (use_cuda and not ext->cudaAware()) {
+      for (auto c : comp->components) c->CudaToParticles();
+    }
+#endif
+    ext->stepEnd();
+  }
+}

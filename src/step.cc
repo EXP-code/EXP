@@ -14,6 +14,7 @@
 
 #include "expand.H"
 #include "OutputContainer.H"
+#include "ExternalCollection.H"
 
 // Substep timing
 //
@@ -230,6 +231,9 @@ void do_step(int n)
     }
     // END: mstep loop
 
+    // Step-end hook for external forces (phase space synchronized)
+    external->stepEnd();
+
     // Write output
     if (step_timing) timer_out.start();
     if (cuda_prof) tPtr = std::make_shared<nvTracer>("Data output");
@@ -312,6 +316,9 @@ void do_step(int n)
     incr_com_velocity(0.5*dtime);
     if (step_timing) timer_vel.stop();
 
+				// Step-end hook for external forces
+				// (phase space synchronized)
+    external->stepEnd();
                                  // Write output
     if (step_timing) timer_out.start();
     nvTracerPtr tPtr;

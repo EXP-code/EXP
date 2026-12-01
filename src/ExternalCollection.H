@@ -52,6 +52,10 @@ public:
 
   //! Call the finish member for all external forces
   void finish();
+
+  //! Call the step-end hook of the external forces that request it at
+  //! this time (see ExternalForce::wantStepEnd)
+  void stepEnd();
 };
 
 #endif

@@ -133,6 +133,11 @@ void begin_run(void)
   //===================================
 
   output->initialize();
+
+  // Step-end hook for external forces at the initial (synchronized)
+  // phase space
+  external->stepEnd();
+
   output->Run(0);
 
   //======================
