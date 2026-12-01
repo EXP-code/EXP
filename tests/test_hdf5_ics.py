@@ -4,6 +4,7 @@
 import argparse
 from pathlib import Path
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -19,6 +20,26 @@ TEST_ORIGIN = np.array([0.125, -0.25, 0.5, -0.375, 0.25, 0.125])
 ORIGIN_OPTIONS = tuple(option for axis, value in zip(PHASE_SPACE[1:], TEST_ORIGIN)
                        for option in (f"--{axis.upper()}0", str(value)))
 CASES = ("slabics", "cubeics", "gensph", "zangics", "gendisk", "gendisk2d", "gendisk-gas")
+
+
+# (compression, compression_opts, shuffle) as h5py reports them for each
+# HDF5 filter ID written by EXP::ParticleHDF5
+FILTER_PROPS = {1: ("gzip", 5, True), 2: (None, None, True), 3: (None, None, False),
+                4: ("szip", ("nn", 16), False)}
+
+
+def expected_filter(log, requested=1, count=None):
+    """Filter properties for a file written by the run that produced log.
+
+    A generator that cannot use the requested filter (e.g. no SZIP encoder)
+    warns "using filter N ... instead" and writes with filter N.  SZIP is
+    skipped for datasets shorter than its 16-element block.
+    """
+    match = re.search(r"using filter (\d+) ", log.read_text())
+    used = int(match.group(1)) if match else requested
+    if used == 4 and count is not None and count < 16:
+        return (None, None, False)
+    return FILTER_PROPS[used]
 
 
 def require(condition, message):
@@ -75,64 +96,52 @@ def read_ascii(path, count):
 
 def paired_slab(run, path, _model):
     common = ("--seed", "17", "--model", "Sech2mu", "--Lx", "2", "--Ly", "3")
-    run(*common, "--number", "15", "--outfile", "paired")
-    paired = read_hdf5(path / "paired.h5", 16, mass=1)
+    log = run(*common, "--number", "15", "--outfile", "paired")
+    paired = read_hdf5(path / "paired.h5", 16, mass=1, compression=expected_filter(log))
     np.testing.assert_allclose(paired[::2, 1:] + paired[1::2, 1:],
                                np.tile([2, 3, 0, 0, 0, 0], (8, 1)), atol=1e-6)
     run(*common, "--number", "15", "--ascii", "--outfile", "paired.txt")
     np.testing.assert_allclose(read_ascii(path / "paired.txt", 16), paired,
                                rtol=2e-6, atol=1e-8)
-    run(*common, "--number", "15", "--no-paired", "--double",
-        "--nauxint", "1", "--nauxfloat", "2", "--filter", "2", "--outfile", "single")
+    log = run(*common, "--number", "15", "--no-paired", "--double",
+              "--nauxint", "1", "--nauxfloat", "2", "--filter", "2", "--outfile", "single")
     single = read_hdf5(path / "single.h5", 15, float_bytes=8, aux_ints=1, aux_floats=2,
-                       mass=1, compression=(None, None, True))
+                       mass=1, compression=expected_filter(log, 2))
     require(not np.allclose(single[0, 1:] + single[1, 1:], [2, 3, 0, 0, 0, 0]),
             "slabics --no-paired still generated reflected partners")
 
 
 def cube(run, path, _model):
     common = ("--number", "16", "--seed", "17", "--zerovel")
-    run(*common, "--file", "cube")
-    values = read_hdf5(path / "cube.h5", 16, mass=1)
+    log = run(*common, "--file", "cube")
+    values = read_hdf5(path / "cube.h5", 16, mass=1, compression=expected_filter(log))
     require(((values[:, 1:4] >= 0) & (values[:, 1:4] <= 1)).all(),
             "cubeics positions are outside the unit cube")
     run(*common, "--ascii", "--file", "cube.txt")
     np.testing.assert_allclose(read_ascii(path / "cube.txt", 16), values, rtol=2e-6, atol=1e-8)
     # HDF5 registered filter IDs: 2 = SHUFFLE only, 3 = FLETCHER32, 4 = SZIP.
-    # SZIP encoding is missing from many HDF5 builds; cubeics then warns
-    # and falls back to GZIP, so its own log decides what to expect.
-    gzip = ("gzip", 5, True)
+    # SZIP encoding is missing from many HDF5 builds; cubeics then falls
+    # back to GZIP, and expected_filter() reads that from the run log.
     for fid, count in ((2, 16), (3, 16), (4, 16), (4, 8)):
         name = f"cube_f{fid}_n{count}"
         log = run("--number", str(count), "--seed", "17", "--zerovel",
                   "--filter", str(fid), "--file", name)
-        fallback = "not available for encoding" in log.read_text()
-        if fid == 2:
-            expected, fletcher = (None, None, True), False
-        elif fid == 3:
-            expected, fletcher = (None, None, False), True
-        elif fallback:          # GZIP, or SHUFFLE only if this HDF5 has no GZIP
-            shuffle_only = "using filter 2 " in log.read_text()
-            expected, fletcher = ((None, None, True) if shuffle_only else gzip), False
-        elif count < 16:        # SZIP needs >= 16 elements per chunk
-            expected, fletcher = (None, None, False), False
-        else:
-            expected, fletcher = ("szip", ("nn", 16), False), False
-        require(fid == 4 or not fallback, f"{name}: unexpected filter fallback")
+        expected = expected_filter(log, fid, count)
+        require(fid == 4 or "using filter" not in log.read_text(),
+                f"{name}: unexpected filter fallback")
         result = read_hdf5(path / f"{name}.h5", count, mass=1, compression=expected)
         with h5py.File(path / f"{name}.h5", "r") as file:
-            require(file["particles/x"].fletcher32 == fletcher,
+            require(file["particles/x"].fletcher32 == (fid == 3),
                     f"{name}: incorrect fletcher32 setting")
         if count == 16:
             np.testing.assert_allclose(result, values)
 
-
 def sphere(run, path, model):
     common = ("-N", "16", "-i", str(model), "--NUMG", "100", "--SEED", "17",
               "--zeropos", "--zerovel", *ORIGIN_OPTIONS)
-    run(*common, "--double", "--NI", "1", "--ND", "2", "-o", "sphere")
+    log = run(*common, "--double", "--NI", "1", "--ND", "2", "-o", "sphere")
     values = read_hdf5(path / "sphere.h5", 16, float_bytes=8, aux_ints=1, aux_floats=2,
-                       mass=1.008)
+                       mass=1.008, compression=expected_filter(log))
     check_center(values, "gensph")
     run(*common, "--ascii", "-o", "sphere.txt")
     np.testing.assert_allclose(read_ascii(path / "sphere.txt", 16), values,
@@ -141,8 +150,9 @@ def sphere(run, path, model):
 
 def zang(run, path, _model):
     common = ("--number", "16", "--seed", "17")
-    run(*common, "--NI", "1", "--ND", "2", "--file", "zang")
-    values = read_hdf5(path / "zang.h5", 16, aux_ints=1, aux_floats=2)
+    log = run(*common, "--NI", "1", "--ND", "2", "--file", "zang")
+    values = read_hdf5(path / "zang.h5", 16, aux_ints=1, aux_floats=2,
+                       compression=expected_filter(log))
     run(*common, "--ascii", "--file", "zang.txt")
     np.testing.assert_allclose(read_ascii(path / "zang.txt", 16), values,
                                rtol=6e-6, atol=1e-8)
@@ -162,11 +172,13 @@ def disk(run, path, model, *, planar=False, gas=False):
 
     if gas:
         gas_options = ("--ngas", "16", "--ngparam", "2", "--gas_mass", "0.01")
-        run(*common, *gas_options, "--hbods", "halo", "--dbods", "disk", "--gbods", "gas")
-        base = read_hdf5(path / "gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01)
-        run(*common, *gas_options, *ORIGIN_OPTIONS,
-            "--hbods", "shifted-halo", "--dbods", "shifted-disk", "--gbods", "shifted-gas")
-        shifted = read_hdf5(path / "shifted-gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01)
+        log = run(*common, *gas_options, "--hbods", "halo", "--dbods", "disk", "--gbods", "gas")
+        base = read_hdf5(path / "gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01,
+                         compression=expected_filter(log))
+        log = run(*common, *gas_options, *ORIGIN_OPTIONS,
+                  "--hbods", "shifted-halo", "--dbods", "shifted-disk", "--gbods", "shifted-gas")
+        shifted = read_hdf5(path / "shifted-gas.h5", 16, float_bytes=8, aux_floats=2, mass=0.01,
+                            compression=expected_filter(log))
         np.testing.assert_allclose(shifted[:, 0], base[:, 0], rtol=0, atol=0)
         np.testing.assert_allclose(shifted[:, 1:] - base[:, 1:],
                                    np.broadcast_to(TEST_ORIGIN, shifted[:, 1:].shape),
@@ -176,12 +188,16 @@ def disk(run, path, model, *, planar=False, gas=False):
                     "gendisk gas was forced to have a zero position or velocity center")
         return
 
-    run(*common, *ORIGIN_OPTIONS, "--hbods", "halo", "--dbods", "disk")
-    halo = read_hdf5(path / "halo.h5", count, float_bytes=8, mass=1.0079)
+    log = run(*common, *ORIGIN_OPTIONS, "--hbods", "halo", "--dbods", "disk")
+    expected = expected_filter(log)
+    halo = read_hdf5(path / "halo.h5", count, float_bytes=8, mass=1.0079, compression=expected)
     check_center(halo, "generated halo")
-    check_center(read_hdf5(path / "disk.h5", count, float_bytes=8, mass=0.05),
-                 "generated disk")
-    if not planar:
+    check_center(read_hdf5(path / "disk.h5", count, float_bytes=8, mass=0.05,
+                           compression=expected), "generated disk")
+    # The basis cache asks for GZIP via --H5compress; skip the check in
+    # the unlikely case that this HDF5 has no GZIP (particles fell back
+    # to shuffle only)
+    if not planar and expected[0] == "gzip":
         with h5py.File(path / "basis.cache", "r") as cache:
             dataset = cache["Cosine/0/0/potC"]
             require(dataset.compression == "gzip" and dataset.compression_opts == 5
@@ -201,11 +217,14 @@ def disk(run, path, model, *, planar=False, gas=False):
     centerfile = path / "center.txt"
     np.savetxt(centerfile, TEST_ORIGIN.reshape(2, 3), fmt="%.17g")
     zero_options = tuple("0" if i % 2 else option for i, option in enumerate(ORIGIN_OPTIONS))
-    run(*common, *zero_options, "--centerfile", str(centerfile),
-        "--evolved", "--hbods", "local-halo", "--dbods", "from-hdf5")
-    run(*common, *ORIGIN_OPTIONS, "--evolved", "--hbods", "halo.txt", "--dbods", "from-ascii")
-    from_hdf5 = read_hdf5(path / "from-hdf5.h5", count, float_bytes=8, mass=0.05)
-    from_ascii = read_hdf5(path / "from-ascii.h5", count, float_bytes=8, mass=0.05)
+    log_hdf5 = run(*common, *zero_options, "--centerfile", str(centerfile),
+                   "--evolved", "--hbods", "local-halo", "--dbods", "from-hdf5")
+    log_ascii = run(*common, *ORIGIN_OPTIONS, "--evolved", "--hbods", "halo.txt",
+                    "--dbods", "from-ascii")
+    from_hdf5 = read_hdf5(path / "from-hdf5.h5", count, float_bytes=8, mass=0.05,
+                          compression=expected_filter(log_hdf5))
+    from_ascii = read_hdf5(path / "from-ascii.h5", count, float_bytes=8, mass=0.05,
+                           compression=expected_filter(log_ascii))
     for values in (from_hdf5, from_ascii):
         check_center(values, "evolved disk")
         values[:, 1:] -= TEST_ORIGIN
