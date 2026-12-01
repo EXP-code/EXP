@@ -1,5 +1,3 @@
-find_package (Python3 COMPONENTS Interpreter Development)
-
 # Default build environment
 #
 set(common_LINKLIB OpenMP::OpenMP_CXX MPI::MPI_CXX yaml-cpp
@@ -50,6 +48,5 @@ message("The project has set the following flags: ${cxxflags}")
 
 install(TARGETS pyEXP
   RUNTIME DESTINATION bin
-  LIBRARY DESTINATION "lib/python${PYTHON_VERSION_MAJOR}.${PYTHON_VERSION_MINOR}/site-packages"
-  ARCHIVE DESTINATION "lib/python${PYTHON_VERSION_MAJOR}.${PYTHON_VERSION_MINOR}/site-packages")
-
+  LIBRARY DESTINATION "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages"
+  ARCHIVE DESTINATION "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages")
