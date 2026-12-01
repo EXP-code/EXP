@@ -50,6 +50,7 @@
 #include "libvars.H"		// Library globals
 #include "cxxopts.H"		// Command-line parsing
 #include "EXPini.H"		// Ini-style config
+#include "ParticleHDF5.H"
 
 #include "norminv.H"
 
@@ -209,6 +210,8 @@ main(int ac, char **av)
   std::string  hbods, dbods, suffix, centerfile, halofile1, halofile2;
   std::string  cachefile, config, gentype, dtype, dmodel, mtype, ctype;
   std::string  diskconf;
+  unsigned hdf5_filter = 1;
+  bool hdf5_output = true, hdf5_double = false;
 
   const std::string mesg("Generates a Monte Carlo realization of a halo with an\n embedded disk using Jeans' equations\n");
 
@@ -223,6 +226,11 @@ main(int ac, char **av)
      cxxopts::value<string>(hbods)->default_value("halo.bods"))
     ("dbods", "The output bodyfile for the stellar disc",
      cxxopts::value<string>(dbods)->default_value("disk.bods"))
+    ("5,hdf5", "Write HDF5 phase-space output (default)")
+    ("A,ascii", "Write old-style ASCII output (default is HDF5)")
+    ("8,double", "Use float64 HDF5 output (default is float32)")
+    ("f,filter", "HDF5 filter ID: 1=GZIP (default), 2=SHUFFLE only, 3=FLETCHER32, 4=SZIP, 307=BZIP2, 32001=BLOSC, 32004=LZ4",
+     cxxopts::value<unsigned>(hdf5_filter)->default_value("1"))
     ("cachefile", "The cache file for the cylindrical basis",
      cxxopts::value<string>(cachefile)->default_value(".eof_2d_cache"))
     ("ctype", "DiskHalo radial coordinate scaling type (one of: Linear, Log,Rat)",
@@ -429,6 +437,14 @@ main(int ac, char **av)
       return 0;
     }
   }
+  if (vm.count("hdf5"))  hdf5_output = true;
+  if (vm.count("ascii")) hdf5_output = false;
+  hdf5_double = vm.count("double") > 0;
+
+  // Check the HDF5 filter now, before any expensive work.  An
+  // unsupported or unavailable filter falls back to GZIP with a warning.
+  //
+  if (hdf5_output) hdf5_filter = EXP::ParticleHDF5::check_filter(hdf5_filter, myid==0);
 
   if (vm.count("spline")) {
     SphericalModelTable::linear = 0;
@@ -641,44 +657,25 @@ main(int ac, char **av)
     if (myid==0) std::cout << "done" << std::endl;
   }
 
+  std::array<double, 3> position_origin = {X0, Y0, Z0};
+  std::array<double, 3> velocity_origin = {U0, V0, W0};
   std::ifstream center(centerfile);
-  if (center) {
-
-    bool ok = true;
-
-    center >> X0;
-    if (center.fail()) ok = false;
-
-    center >> Y0;
-    if (center.fail()) ok = false;
-
-    center >> Z0;
-    if (center.fail()) ok = false;
-
-    if (ok) {
-      diskhalo->set_pos_origin(X0, Y0, Z0);
-      if (myid==0) std::cout << "Using position origin: "
-			     << X0 << ", " << Y0 << ", " << Z0 << std::endl;
-    }
-
-    center >> U0;
-    if (center.fail()) ok = false;
-
-    center >> V0;
-    if (center.fail()) ok = false;
-
-    center >> W0;
-    if (center.fail()) ok = false;
-
-    if (ok) {
-      diskhalo->set_vel_origin(U0, V0, W0);
-      if (myid==0) std::cout << "Using velocity origin: "
-			     << U0 << ", " << V0 << ", " << W0 << std::endl;
-    }
+  std::array<double, 3> origin;
+  if (center >> origin[0] >> origin[1] >> origin[2]) {
+    position_origin = origin;
+    if (center >> origin[0] >> origin[1] >> origin[2])
+      velocity_origin = origin;
   }
 
-                                // Make zero center of mass and
-                                // center of velocity
+  diskhalo->set_pos_origin(position_origin[0], position_origin[1], position_origin[2]);
+  diskhalo->set_vel_origin(velocity_origin[0], velocity_origin[1], velocity_origin[2]);
+  if (myid == 0) {
+    std::cout << "Using position origin: " << position_origin[0] << ", "
+              << position_origin[1] << ", " << position_origin[2] << std::endl;
+    std::cout << "Using velocity origin: " << velocity_origin[0] << ", "
+              << velocity_origin[1] << ", " << velocity_origin[2] << std::endl;
+  }
+
   diskhalo->zero_com(zeropos);
   diskhalo->zero_cov(zerovel);
 
@@ -688,7 +685,7 @@ main(int ac, char **av)
                                 // before realizing a large phase space)
   std::ofstream out_halo, out_disk;
   if (myid==0) {
-    if (not evolved and n_particlesH) {
+    if (!hdf5_output && not evolved && n_particlesH) {
       out_halo.open(hbods);
       if (!out_halo) {
 	cout << "Could not open <" << hbods << "> for output\n";
@@ -697,7 +694,7 @@ main(int ac, char **av)
       }
     }
 
-    if (ndisk) {
+    if (!hdf5_output && ndisk) {
       out_disk.open(dbods);
       if (!out_disk) {
 	std::cout << "Could not open <" << dbods << "> for output" << std::endl;
@@ -709,55 +706,13 @@ main(int ac, char **av)
 
   //=================Make the phase space coordinates==========================
 
-  if (evolved) {		// ---------------------------
-				// Use existing halo body file
-    std::ifstream hin(hbods);	// ---------------------------
-
-    if (hin) {
-      std::string line;
-      std::getline(hin, line);
-      std::istringstream sin(line);
-
-      int niatr, ndatr;
-      sin >> nhalo;
-      sin >> niatr;
-      sin >> ndatr;
-
-      // Divvy up the particles by core.  The root node gets any
-      // remainder.
-      //
-      n_particlesH = nhalo/numprocs;
-
-      int ibeg = 0;
-      int iend = nhalo - n_particlesH*(numprocs-myid-1);
-
-      if (myid>0) {
-	ibeg = nhalo - n_particlesH*(numprocs-myid);
-	for (int i=0; i<ibeg; i++) std::getline(hin, line);
-      }
-
-      Particle P(niatr, ndatr);
-
-      for (int i=ibeg; i<iend; i++) {
-	std::getline(hin, line);
-	std::istringstream sin(line);
-	sin >> P.mass;
-	for (int k=0; k<3; k++)     sin >> P.pos[k];
-	for (int k=0; k<3; k++)     sin >> P.vel[k];
-	for (int k=0; k<niatr; k++) sin >> P.iattrib[k];
-	for (int k=0; k<ndatr; k++) sin >> P.dattrib[k];
-	hparticles.push_back(P);
-      }
-
-    } else {
-      // Error message
-      if (myid==0)
-	std::cout << "Could not read halo file <" << hbods
-		  << "> . . . quitting" << std::endl;
-
-      MPI_Barrier(MPI_COMM_WORLD);
-      MPI_Finalize();
-      exit(-1);
+  if (evolved) {
+    try {
+      nhalo = EXP::ParticleHDF5::read_halo(hbods, hparticles, myid, numprocs);
+    } catch (const std::exception& error) {
+      std::cerr << "Process " << myid << ": " << error.what() << std::endl;
+      MPI_Abort(MPI_COMM_WORLD, 1);
+      return 1;
     }
 
     std::cout << "Process " << myid << " has " << hparticles.size()
@@ -927,13 +882,19 @@ main(int ac, char **av)
 
   if (not evolved) {
     if (myid==0) std::cout << "Writing phase space file for halo . . . " << std::flush;
-    diskhalo->write_file(out_halo, hparticles);
+    if (hdf5_output)
+      EXP::ParticleHDF5::gather_and_write(hbods + ".h5", EXP::ParticleHDF5::records(hparticles, position_origin, velocity_origin), 0, 0, hdf5_filter, hdf5_double);
+    else
+      diskhalo->write_file(out_halo, hparticles);
     if (myid==0) std::cout << "done" << std::endl;
     out_halo.close();
   }
 
   if (myid==0) std::cout << "Writing phase space file for disk . . . " << std::flush;
-  diskhalo->write_file(out_disk, dparticles);
+  if (hdf5_output)
+    EXP::ParticleHDF5::gather_and_write(dbods + ".h5", EXP::ParticleHDF5::records(dparticles, position_origin, velocity_origin), 0, 0, hdf5_filter, hdf5_double);
+  else
+    diskhalo->write_file(out_disk, dparticles);
   if (myid==0) std::cout << "done" << std::endl;
   out_disk.close();
                                 // Diagnostic . . .

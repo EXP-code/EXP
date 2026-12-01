@@ -73,9 +73,12 @@ jobs:
         run: |
           sudo apt-get update
           read -r -a toolchain_packages <<< "$TOOLCHAIN_PACKAGES"
-          sudo apt-get install -y make libeigen3-dev libfftw3-dev libhdf5-dev \
+          sudo apt-get install -y build-essential libeigen3-dev libfftw3-dev libhdf5-dev \
             libopenmpi-dev openmpi-bin "${toolchain_packages[@]}"
-          python -m pip install numpy
+          python -m pip install numpy h5py
+
+      - name: Verify HDF5 test dependencies
+        run: python -c "import h5py, numpy"
 
       - name: Configure EXP
         env:
@@ -86,7 +89,7 @@ jobs:
           python_executable="$(command -v python)"
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DENABLE_NBODY=ON -DENABLE_PYEXP=ON -DENABLE_TESTS=ON \
+            -DENABLE_NBODY=ON             -DENABLE_PYEXP=ON -DENABLE_TESTS=ON \
             -DPYBIND11_FINDPYTHON=ON \
             -DPython_EXECUTABLE="$python_executable" \
             -DPython3_EXECUTABLE="$python_executable" \
