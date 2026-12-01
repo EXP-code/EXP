@@ -98,20 +98,33 @@ def cube(run, path, _model):
             "cubeics positions are outside the unit cube")
     run(*common, "--ascii", "--file", "cube.txt")
     np.testing.assert_allclose(read_ascii(path / "cube.txt", 16), values, rtol=2e-6, atol=1e-8)
-    # HDF5 registered filter IDs: 2 = SHUFFLE only, 3 = FLETCHER32, 4 = SZIP
-    for fid in (2, 3, 4):
-        name = f"cube_f{fid}"
-        run(*common, "--filter", str(fid), "--file", name)
+    # HDF5 registered filter IDs: 2 = SHUFFLE only, 3 = FLETCHER32, 4 = SZIP.
+    # SZIP encoding is missing from many HDF5 builds; cubeics then warns
+    # and falls back to GZIP, so its own log decides what to expect.
+    gzip = ("gzip", 5, True)
+    for fid, count in ((2, 16), (3, 16), (4, 16), (4, 8)):
+        name = f"cube_f{fid}_n{count}"
+        log = run("--number", str(count), "--seed", "17", "--zerovel",
+                  "--filter", str(fid), "--file", name)
+        fallback = "not available for encoding" in log.read_text()
+        if fid == 2:
+            expected, fletcher = (None, None, True), False
+        elif fid == 3:
+            expected, fletcher = (None, None, False), True
+        elif fallback:          # GZIP, or SHUFFLE only if this HDF5 has no GZIP
+            shuffle_only = "using filter 2 " in log.read_text()
+            expected, fletcher = ((None, None, True) if shuffle_only else gzip), False
+        elif count < 16:        # SZIP needs >= 16 elements per chunk
+            expected, fletcher = (None, None, False), False
+        else:
+            expected, fletcher = ("szip", ("nn", 16), False), False
+        require(fid == 4 or not fallback, f"{name}: unexpected filter fallback")
+        result = read_hdf5(path / f"{name}.h5", count, mass=1, compression=expected)
         with h5py.File(path / f"{name}.h5", "r") as file:
-            dataset = file["particles/x"]
-            props = (dataset.compression, dataset.shuffle, dataset.fletcher32)
-            require(dataset.shape == (16,), f"{name}: incorrect shape")
-        expected = {2: [(None, True, False)], 3: [(None, False, True)],
-                    4: [("szip", False, False), (None, False, False)]}[fid]
-        require(props in expected, f"{name}: incorrect filter properties {props}")
-        opts = {"szip": ("nn", 16)}.get(props[0])
-        np.testing.assert_allclose(read_hdf5(path / f"{name}.h5", 16, mass=1,
-                                             compression=(props[0], opts, props[1])), values)
+            require(file["particles/x"].fletcher32 == fletcher,
+                    f"{name}: incorrect fletcher32 setting")
+        if count == 16:
+            np.testing.assert_allclose(result, values)
 
 
 def sphere(run, path, model):
@@ -250,6 +263,7 @@ def main():
                 subprocess.run([*command, *options], cwd=path, stdout=output,
                                stderr=subprocess.STDOUT, timeout=args.timeout, check=True,
                                env=dict(os.environ, OMP_NUM_THREADS="1"))
+            return log
 
         cases[name](run, path, model)
         print(f"PASS {name}", flush=True)
