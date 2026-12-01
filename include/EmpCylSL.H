@@ -254,8 +254,17 @@ struct eof_variables {
 
   //! The cache file name
   std::string cachefile;
-				// 1=write, 0=read
-				// return: 0=failure
+  /** Read (0) or write (1) the basis cache; returns 0 on failure.
+
+      Writing is done by the root process only and is safe within one
+      run.  Writing renames an existing cache to <file>.bak and then
+      creates <file>.  This sequence is not protected against other
+      processes, so independent jobs (separate EXP, gendisk or pyEXP
+      runs) that write the same cache file name at the same time are
+      NOT supported: they can lose or overwrite each other's cache or
+      backup.  Give concurrent jobs distinct cache file names, or
+      generate the cache once and let the other jobs read it.
+  */
   int    cache_grid(int, std::string file);		
   double integral(int, int, int, int);
   void   get_pot(Eigen::MatrixXd&, Eigen::MatrixXd&, double, double);
@@ -447,6 +456,14 @@ public:
 
   //! No extrapolating beyond grid (default: false)
   static bool enforce_limits;
+
+  //! H5compression level (default: 5; good compromise between speed
+  //! and compression factor)
+  static int H5compress;
+
+  //! H5shuffle (default: false; tests suggests that shuffling makes
+  //! cache compression worse)
+  static bool H5shuffle;
 
   /**
      @brief Density model type

@@ -1,8 +1,17 @@
 #ifndef _massmodel1d_H
 #define _massmodel1d_H
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <complex>
+#include <map>
+#include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <vector>
 
 #include "massmodel.H"
 #include "biorth1d.H"
@@ -836,8 +845,9 @@ public:
     // Convert energy to potential, so that the distribution function
     // is nonzero only.  That is, assume E = Omega*Ja, not zero at +/-
     // H.
-    double J = fabs(E + M_PI*H)/Omega;
-    return -0.5*Omega*norm / std::pow(Jmax - J + epsilon, 1.5);
+    double shifted = E + M_PI*H;
+    double J = fabs(shifted)/Omega;
+    return std::copysign(0.5*norm / (Omega * std::pow(Jmax - J + epsilon, 1.5)), shifted);
   }
 
   double dfdv(const double E, const double p=0.0)
