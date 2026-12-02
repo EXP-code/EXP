@@ -278,8 +278,9 @@ bool SlabSL::freeze0Restore()
 
   if (myid==0) {
     std::string why;
-    if (not std::filesystem::exists(freeze0file)) {
-      why = "file not found";
+    std::error_code ec;
+    if (not std::filesystem::exists(freeze0file, ec)) {
+      why = ec ? ec.message() : "file not found";
     } else {
       try {
 	YAML::Node node = YAML::LoadFile(freeze0file);
