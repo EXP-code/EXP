@@ -1256,15 +1256,30 @@ void SlabSL::determine_fields_at_point
 	  if (no_odd  and iz%2==1) continue;
 	}
 	
-	// Live for frozen potential
-	if (self_consistent) {
-	  fac  = facx*facy*zpot[0][iz]*expccof[0](ix, iy, iz) * normXY;
-	  facf = facx*facy*zfrc[0][iz]*expccof[0](ix, iy, iz) * normXY;
-	  facd = facx*facy*zden[0][iz]*expccof[0](ix, iy, iz) * normXY;
-	} else {
-	  fac  = facx*facy*zpot[0][iz]*expcofF(ix, iy, iz) * normXY;
-	  facf = facx*facy*zfrc[0][iz]*expcofF(ix, iy, iz) * normXY;
-	  facd = facx*facy*zden[0][iz]*expcofF(ix, iy, iz) * normXY;
+	// Density is always live; potential and gradient follow the
+	// same frozen/fixed selection as the particle force evaluation
+	std::complex<double> cf;
+	if (self_consistent) cf = expccof[0](ix, iy, iz);
+	else                 cf = expcofF(ix, iy, iz);
+
+	facd = facx*facy*zden[0][iz]*cf * normXY;
+
+	if (fixed0 and ii==0 and jj==0) {
+	  if (iz==0) {
+	    fac  = facx*facy*zpot[0][iz]*value0 * normXY;
+	    facf = facx*facy*zfrc[0][iz]*value0 * normXY;
+	  } else {
+	    fac  = 0.0;
+	    facf = 0.0;
+	  }
+	}
+	else if (ii==0 and jj==0 and frozenAll()) {
+	  fac  = facx*facy*zpot[0][iz]*coefs0[iz] * normXY;
+	  facf = facx*facy*zfrc[0][iz]*coefs0[iz] * normXY;
+	}
+	else {
+	  fac  = facx*facy*zpot[0][iz]*cf * normXY;
+	  facf = facx*facy*zfrc[0][iz]*cf * normXY;
 	}
 	
 	// Limit to minimum wave number
