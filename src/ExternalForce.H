@@ -72,11 +72,11 @@ public:
 
       wantStepEnd() must return the same value on all MPI ranks (e.g.
       decide from tnow only).  stepEnd() is called on all ranks and must
-      not change the particles.  For a force that is not cuda aware, EXP
-      copies the particles from the device before calling stepEnd(); a
-      cuda-aware force must fetch what it reads itself (e.g. with
-      Component::CudaToParticles()), which lets it skip the copy on
-      steps where it has nothing to do.
+      not change the particles.  On a GPU run, EXP copies the particles
+      from the device to the host before calling stepEnd(), but only at
+      the times when some force asks for the hook, so a force using it
+      needs no CUDA code of its own (and can declare itself cuda aware
+      to avoid the per-step copies of the force evaluation).
   */
   virtual bool wantStepEnd(double time) { return false; }
   virtual void stepEnd() {}

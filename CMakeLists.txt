@@ -274,6 +274,26 @@ include_directories(${PROJECT_SOURCE_DIR}/extern/QuickDigest5/include)
 # Report to the user
 message("Configuring build for ${GIT_BRANCH}/${GIT_COMMIT} at ${COMPILE_TIME}")
 
+# Git provenance (GIT_BRANCH, GIT_COMMIT, COMPILE_TIME) for the code is
+# generated at BUILD time into exp_git_version.h, so that it always
+# describes the tree actually compiled, including uncommitted changes
+# (<hash>-dirty-<diff fingerprint>), without having to re-run cmake.
+# The header is rewritten only when the git state changes.  The values
+# above are for this configure message only.
+set(EXP_GIT_VERSION_ARGS
+  -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+  -DSRC_DIR=${CMAKE_SOURCE_DIR}
+  -DTEMPLATE=${CMAKE_SOURCE_DIR}/exp_git_version.h_in
+  -DOUT=${CMAKE_BINARY_DIR}/exp_git_version.h)
+execute_process(COMMAND ${CMAKE_COMMAND} ${EXP_GIT_VERSION_ARGS}
+  -P ${CMAKE_SOURCE_DIR}/cmake/GitVersion.cmake)
+add_custom_target(exp_git_version ALL
+  COMMAND ${CMAKE_COMMAND} ${EXP_GIT_VERSION_ARGS}
+          -P ${CMAKE_SOURCE_DIR}/cmake/GitVersion.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/exp_git_version.h
+  COMMENT "Checking git provenance"
+  VERBATIM)
+
 add_subdirectory(extern/yaml-cpp)
 if (NOT DISABLE_PYTHON)
   add_subdirectory(extern/pybind11)

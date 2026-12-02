@@ -52,11 +52,5 @@
 /* Version number of package */
 #define VERSION "@PROJECT_VERSION@"
 
-/* Git commit at configure */
-#define GIT_COMMIT "@GIT_COMMIT@"
-
-/* Git branch at configure */
-#define GIT_BRANCH "@GIT_BRANCH@"
-
-/* Date/time at configure */
-#define COMPILE_TIME "@COMPILE_TIME@"
+/* GIT_COMMIT, GIT_BRANCH and COMPILE_TIME are generated at build time
+   in exp_git_version.h (see cmake/GitVersion.cmake) */

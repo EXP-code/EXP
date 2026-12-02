@@ -19,6 +19,7 @@
 #include <set>
 
 #include "global_key_set.H"
+#include "exp_git_version.h"	// GIT_BRANCH, GIT_COMMIT, COMPILE_TIME
 
 void exp_version()
 {

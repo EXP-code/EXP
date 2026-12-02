@@ -282,14 +282,21 @@ void ExternalCollection::finish()
 
 void ExternalCollection::stepEnd()
 {
-  for (auto ext : force_list) {
-    if (not ext->wantStepEnd(tnow)) continue;
+  // Which forces want the hook at this time?
+  std::vector<ExternalForce*> want;
+  for (auto ext : force_list)
+    if (ext->wantStepEnd(tnow)) want.push_back(ext);
+
+  if (want.empty()) return;
+
 #if HAVE_LIBCUDA==1
-    // Non-cuda-aware forces read the host copy of the particles
-    if (use_cuda and not ext->cudaAware()) {
-      for (auto c : comp->components) c->CudaToParticles();
-    }
-#endif
-    ext->stepEnd();
+  // The hook reads the host copy of the particles: fetch it from the
+  // device once, only at the times when some force wants the hook.
+  // (Done here, in EXP proper, so that user modules need no CUDA code.)
+  if (use_cuda) {
+    for (auto c : comp->components) c->CudaToParticles();
   }
+#endif
+
+  for (auto ext : want) ext->stepEnd();
 }
