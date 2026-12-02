@@ -231,6 +231,12 @@ void do_step(int n)
     }
     // END: mstep loop
 
+    // COM update: closing velocity half-kick (before hooks and output)
+    //
+    if (step_timing) timer_vel.start();
+    incr_com_velocity(0.5*dtime);
+    if (step_timing) timer_vel.stop();
+
     // Step-end hook for external forces (phase space synchronized)
     external->stepEnd();
 
@@ -243,12 +249,6 @@ void do_step(int n)
     if (cuda_prof) {
       tPtr = std::make_shared<nvTracer>("Adjust multistep");
     }
-
-    // COM update: second velocity half-kick
-    //
-    if (step_timing) timer_vel.start();
-    incr_com_velocity(0.5*dtime);
-    if (step_timing) timer_vel.stop();
 
 #ifdef CHK_STEP
 				// Check steps
