@@ -148,6 +148,12 @@ OutputContainer::~OutputContainer()
   for (auto it : out) delete it;
 }
 
+void OutputContainer::synchronize()
+{
+  for (auto v : cproc) v->join();
+  cproc.clear();
+}
+
 void OutputContainer::Run(int nstep, int mstep, bool final)
 {
   // Don't rerun a step unless EXP is quitting . . . but allow for
@@ -161,14 +167,10 @@ void OutputContainer::Run(int nstep, int mstep, bool final)
   if (use_cuda) {
     for (auto c : comp->components) comp->fetched[c] = false;
 
-    // Wait check that all previous threads are finished
-    //
-    for (auto v : cproc) v->join();
+    synchronize();
   }
 #endif
   
-  cproc.clear();		// Delete the threads
-
   // Loop through all instances
   //
   for (auto it : out) it->Run(nstep, mstep, final);
@@ -194,7 +196,7 @@ void OutputContainer::Run(int nstep, int mstep, bool final)
   // Wait check that all previous threads are finished
   //
   if (not use_cuda) {
-    for (auto v : cproc) v->join();
+    synchronize();
   }
 
 }

@@ -13,6 +13,7 @@
 #include <string> 
 
 #include "ExternalCollection.H"
+#include "OutputContainer.H"
 
 #include "tidalField.H"
 #include "externalShock.H"
@@ -294,6 +295,7 @@ void ExternalCollection::stepEnd()
   // device once, only at the times when some force wants the hook.
   // (Done here, in EXP proper, so that user modules need no CUDA code.)
   if (use_cuda) {
+    output->synchronize();
     for (auto c : comp->components) c->CudaToParticles();
   }
 #endif
