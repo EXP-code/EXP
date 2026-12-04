@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25) # Needed for CUDA, MPI, and CTest features
 
 project(
   EXP
-  VERSION "7.11.3"
+  VERSION "7.11.4"
   HOMEPAGE_URL https://github.com/EXP-code/EXP
   LANGUAGES C CXX Fortran)
 
@@ -61,6 +61,11 @@ option(ENABLE_XDR "Enable RPC/XDR support for Tipsy standard" FALSE)
 option(ENABLE_VTK "Configure VTK if available" FALSE)
 option(ENABLE_CUDA_SINGLE "Use real*4 instead of real*8 for CUDA" FALSE)
 option(ENABLE_USER "Enable compilation of user modules" ON)
+set(EXP_USER_MODULE_DIR "user" CACHE STRING "User module directory name under the install prefix's lib directory")
+if(NOT EXP_USER_MODULE_DIR MATCHES "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+  message(FATAL_ERROR "EXP_USER_MODULE_DIR must be a directory name under lib")
+endif()
+set(EXP_USER_MODULE_DESTINATION "lib/${EXP_USER_MODULE_DIR}")
 option(ENABLE_SLCHECK "Enable *careful* Sturm-Liouville solutions" TRUE)
 option(ENABLE_TESTS "Enable build tests for EXP, pyEXP and helpers" ON)
 option(ENABLE_MINIMAL "Compile EXP support libraries only" OFF)
@@ -274,6 +279,26 @@ include_directories(${PROJECT_SOURCE_DIR}/extern/QuickDigest5/include)
 # Report to the user
 message("Configuring build for ${GIT_BRANCH}/${GIT_COMMIT} at ${COMPILE_TIME}")
 
+# Git provenance (GIT_BRANCH, GIT_COMMIT, COMPILE_TIME) for the code is
+# generated at BUILD time into exp_git_version.h, so that it always
+# describes the tree actually compiled, including uncommitted changes
+# (<hash>-dirty-<diff fingerprint>), without having to re-run cmake.
+# The header is rewritten only when the git state changes.  The values
+# above are for this configure message only.
+set(EXP_GIT_VERSION_ARGS
+  -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+  -DSRC_DIR=${CMAKE_SOURCE_DIR}
+  -DTEMPLATE=${CMAKE_SOURCE_DIR}/exp_git_version.h_in
+  -DOUT=${CMAKE_BINARY_DIR}/exp_git_version.h)
+execute_process(COMMAND ${CMAKE_COMMAND} ${EXP_GIT_VERSION_ARGS}
+  -P ${CMAKE_SOURCE_DIR}/cmake/GitVersion.cmake)
+add_custom_target(exp_git_version ALL
+  COMMAND ${CMAKE_COMMAND} ${EXP_GIT_VERSION_ARGS}
+          -P ${CMAKE_SOURCE_DIR}/cmake/GitVersion.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/exp_git_version.h
+  COMMENT "Checking git provenance"
+  VERBATIM)
+
 add_subdirectory(extern/yaml-cpp)
 if (NOT DISABLE_PYTHON)
   add_subdirectory(extern/pybind11)
@@ -287,6 +312,17 @@ set(HIGHFIVE_UNIT_TESTS OFF CACHE BOOL "Turn off internal testing for HighFIve")
 set(H5_USE_EIGEN TRUE CACHE BOOL "Eigen3 support in HighFive")
 
 add_subdirectory(extern/HighFive EXCLUDE_FROM_ALL)
+
+if(ENABLE_USER)
+  configure_file(cmake/UserModuleInstall.in.cmake UserModuleInstall.cmake @ONLY)
+  # Hold the lock across installation and pruning, including installs
+  # of the Unspecified component that contains the module targets.
+  install(CODE "
+    set(exp_module_install_begin TRUE)
+    include(\"${CMAKE_CURRENT_BINARY_DIR}/UserModuleInstall.cmake\")
+    unset(exp_module_install_begin)
+  ")
+endif()
 
 # Configure the remaining native subdirectories
 add_subdirectory(exputil)
@@ -419,3 +455,7 @@ set(CMAKE_CXX_FLAGS_UBSAN
 # from the same source.
 configure_file(${CMAKE_SOURCE_DIR}/config_cmake.h_in ${CMAKE_BINARY_DIR}/config_exp.h)
 include_directories(${PROJECT_BINARY_DIR})
+
+if(ENABLE_USER)
+  install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/UserModuleInstall.cmake")
+endif()

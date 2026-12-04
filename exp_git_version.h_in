@@ -1,0 +1,14 @@
+// Generated at build time by cmake/GitVersion.cmake -- do not edit.
+//
+// Kept separate from config_exp.h so that a change of the git state
+// recompiles only the few files that report it.
+#pragma once
+
+//! Current git branch
+#define GIT_BRANCH "@GIT_BRANCH@"
+
+//! Git commit hash; <hash>-dirty-<diff fingerprint> for uncommitted changes
+#define GIT_COMMIT "@GIT_COMMIT@"
+
+//! Time of the first build of this source state
+#define COMPILE_TIME "@COMPILE_TIME@"

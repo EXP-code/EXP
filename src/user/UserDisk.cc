@@ -415,6 +415,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxydisk { 
 public:
   proxydisk()
@@ -424,3 +426,5 @@ public:
 };
 
 static proxydisk p;
+
+} // namespace

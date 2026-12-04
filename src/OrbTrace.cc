@@ -254,8 +254,12 @@ void OrbTrace::initialize()
 
 void OrbTrace::Run(int n, int mstep, bool last)
 {
-  if (n % nint && !last && !tcomp && norb) return;
-  if (mstep % nintsub !=0 && !tcomp && norb) return;
+  if (!tcomp || norb == 0) return; // Nothing to trace
+
+  if (!last) {
+    if (n % nint) return;           // Output cadence in major steps
+    if (multistep>1 && mstep % nintsub !=0) return;
+  }
   if (tnow <= prev) return;
 
   prev = tnow;			// Record current time

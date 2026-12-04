@@ -8,6 +8,7 @@ namespace py = pybind11;
 #include "Centering.H"
 #include "KDdensity.H"
 #include "ParticleIterator.H"
+#include "exp_git_version.h"	// GIT_BRANCH, GIT_COMMIT, COMPILE_TIME
 
 void UtilityClasses(py::module &m) {
 

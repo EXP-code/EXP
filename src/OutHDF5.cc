@@ -20,6 +20,7 @@
 #include "global.H"
 
 #include "OutHDF5.H"
+#include "exp_git_version.h"	// GIT_BRANCH, GIT_COMMIT, COMPILE_TIME
 
 const std::set<std::string>
 OutHDF5::valid_keys = {

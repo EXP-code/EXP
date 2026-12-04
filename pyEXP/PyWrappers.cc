@@ -3,6 +3,7 @@
 #include <pybind11/stl.h>
 
 #include "config_exp.h"
+#include "exp_git_version.h"	// GIT_BRANCH, GIT_COMMIT, COMPILE_TIME
 
 namespace py = pybind11;
 

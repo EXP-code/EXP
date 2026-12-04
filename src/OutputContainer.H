@@ -31,9 +31,11 @@ public:
   //! Will read configuration stanza and initialize requested output methods
   void initialize();
 
+  //! Wait for and release pending output threads
+  void synchronize();
+
   //! Execute the all methods in the container
   void Run(int nstep, int mstep=std::numeric_limits<int>::max(), bool final=false);
 };
 
 #endif
-

@@ -14,6 +14,9 @@
 int nsteps = 500;		// Number of steps to execute
 int nscale = 20;		// Number of steps between rescaling
 int ngpus  = 0;	                // Number of GPUs per node (0 means use all available)
+std::string gpu_assignment = "auto";
+int gpu_ordinal = 0;
+bool gpu_allow_sharing = false;
 int nbalance = 0;		// Steps between load balancing
 int nreport = 0;		// Steps between particle reporting
 double dbthresh = 0.05;		// Load balancing threshold (5% by default)

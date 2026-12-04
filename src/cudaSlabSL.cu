@@ -1307,6 +1307,17 @@ void SlabSL::HtoD_coefs()
     else                 host_coefs[i] = expcofF.data()[i];
   }
 
+  // freeze0=all: the k=0 terms use the frozen coefficients (the
+  // freeze0=n0 case goes through fixed0/value0, which
+  // initialize_constants() copies to the device on every force call)
+  //
+  if (self_consistent and frozenAll()) {
+    for (int iz=0; iz<nmaxz; iz++) {
+      auto k = &expccof[0](nmaxx, nmaxy, iz) - expccof[0].data();
+      host_coefs[k] = coefs0[iz];
+    }
+  }
+
   // Copy to device
   dev_coefs = host_coefs;
 }

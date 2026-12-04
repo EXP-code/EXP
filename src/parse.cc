@@ -19,6 +19,7 @@
 #include <set>
 
 #include "global_key_set.H"
+#include "exp_git_version.h"	// GIT_BRANCH, GIT_COMMIT, COMPILE_TIME
 
 void exp_version()
 {
@@ -89,6 +90,15 @@ void initialize(void)
     if (_G["nsteps"])	     nsteps     = _G["nsteps"].as<int>();
     if (_G["nthrds"])	     nthrds     = std::max<int>(1, _G["nthrds"].as<int>());
     if (_G["ngpus"])	     ngpus      = _G["ngpus"].as<int>();
+    if (_G["gpu_assignment"]) gpu_assignment = _G["gpu_assignment"].as<std::string>();
+    if (_G["gpu_ordinal"]) gpu_ordinal = _G["gpu_ordinal"].as<int>();
+    if (_G["gpu_allow_sharing"]) gpu_allow_sharing = _G["gpu_allow_sharing"].as<bool>();
+    if (gpu_assignment != "auto" && gpu_assignment != "task" && gpu_assignment != "node")
+      throw EXPException("Configuration error", "gpu_assignment must be auto, task, or node",
+			 __FILE__, __LINE__);
+    if (gpu_ordinal < 0)
+      throw EXPException("Configuration error", "gpu_ordinal must be nonnegative",
+			 __FILE__, __LINE__);
     if (_G["nreport"])	     nreport    = _G["nreport"].as<int>();
     if (_G["nbalance"])      nbalance   = _G["nbalance"].as<int>();
     if (_G["dbthresh"])      dbthresh   = _G["dbthresh"].as<double>();
@@ -341,6 +351,9 @@ void update_parm()
     if (not conf["nsteps"])        conf["nsteps"]      = nsteps;
     if (not conf["nthrds"])        conf["nthrds"]      = nthrds;
     if (not conf["ngpus"])         conf["ngpus"]       = ngpus;
+    if (not conf["gpu_assignment"]) conf["gpu_assignment"] = gpu_assignment;
+    if (not conf["gpu_ordinal"]) conf["gpu_ordinal"] = gpu_ordinal;
+    if (not conf["gpu_allow_sharing"]) conf["gpu_allow_sharing"] = gpu_allow_sharing;
     if (not conf["nreport"])       conf["nreport"]     = nreport;
     if (not conf["nbalance"])      conf["nbalance"]    = nbalance;
     if (not conf["dbthresh"])      conf["dbthresh"]    = dbthresh;

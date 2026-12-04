@@ -227,6 +227,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxymw {
 public:
   proxymw()
@@ -236,3 +238,5 @@ public:
 };
 
 static proxymw p;
+
+} // namespace

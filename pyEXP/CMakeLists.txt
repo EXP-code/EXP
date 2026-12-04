@@ -39,6 +39,7 @@ pybind11_add_module(pyEXP PyWrappers.cc CoefWrappers.cc
   UtilWrappers.cc BasisWrappers.cc FieldWrappers.cc
   ParticleReaderWrappers.cc MSSAWrappers.cc EDMDWrappers.cc)
 target_link_libraries(pyEXP PUBLIC expui exputil ${common_LINKLIB})
+add_dependencies(pyEXP exp_git_version)	# exp_git_version.h
 target_include_directories(pyEXP PUBLIC ${common_INCLUDE})
 # TODO: Should find a proper solution for this, but for now, don't add OpenMP compile
 # options if compiling on macOS with Clang

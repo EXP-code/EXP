@@ -236,6 +236,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxyhalo { 
 public:
   proxyhalo()
@@ -245,3 +247,5 @@ public:
 };
 
 static proxyhalo p;
+
+} // namespace
