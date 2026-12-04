@@ -39,6 +39,6 @@ foreach(mlib ${USER_MODULES})
   set_target_properties(${mlib} PROPERTIES OUTPUT_NAME ${mlib})
   target_include_directories(${mlib} PUBLIC ${common_INCLUDE_DIRS})
   target_link_libraries(${mlib} PUBLIC ${common_LINKLIB})
-  install(TARGETS ${mlib} DESTINATION lib/user)
+  install(TARGETS ${mlib} DESTINATION "${EXP_USER_MODULE_DESTINATION}")
 endforeach()
 

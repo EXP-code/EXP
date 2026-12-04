@@ -61,6 +61,11 @@ option(ENABLE_XDR "Enable RPC/XDR support for Tipsy standard" FALSE)
 option(ENABLE_VTK "Configure VTK if available" FALSE)
 option(ENABLE_CUDA_SINGLE "Use real*4 instead of real*8 for CUDA" FALSE)
 option(ENABLE_USER "Enable compilation of user modules" ON)
+set(EXP_USER_MODULE_DIR "user" CACHE STRING "User module directory name under the install prefix's lib directory")
+if(NOT EXP_USER_MODULE_DIR MATCHES "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+  message(FATAL_ERROR "EXP_USER_MODULE_DIR must be a directory name under lib")
+endif()
+set(EXP_USER_MODULE_DESTINATION "lib/${EXP_USER_MODULE_DIR}")
 option(ENABLE_SLCHECK "Enable *careful* Sturm-Liouville solutions" TRUE)
 option(ENABLE_TESTS "Enable build tests for EXP, pyEXP and helpers" ON)
 option(ENABLE_MINIMAL "Compile EXP support libraries only" OFF)
@@ -308,6 +313,17 @@ set(H5_USE_EIGEN TRUE CACHE BOOL "Eigen3 support in HighFive")
 
 add_subdirectory(extern/HighFive EXCLUDE_FROM_ALL)
 
+if(ENABLE_USER)
+  configure_file(cmake/UserModuleInstall.in.cmake UserModuleInstall.cmake @ONLY)
+  # Hold the lock across installation and pruning, including installs
+  # of the Unspecified component that contains the module targets.
+  install(CODE "
+    set(exp_module_install_begin TRUE)
+    include(\"${CMAKE_CURRENT_BINARY_DIR}/UserModuleInstall.cmake\")
+    unset(exp_module_install_begin)
+  ")
+endif()
+
 # Configure the remaining native subdirectories
 add_subdirectory(exputil)
 add_subdirectory(expui)
@@ -439,3 +455,7 @@ set(CMAKE_CXX_FLAGS_UBSAN
 # from the same source.
 configure_file(${CMAKE_SOURCE_DIR}/config_cmake.h_in ${CMAKE_BINARY_DIR}/config_exp.h)
 include_directories(${PROJECT_BINARY_DIR})
+
+if(ENABLE_USER)
+  install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/UserModuleInstall.cmake")
+endif()
