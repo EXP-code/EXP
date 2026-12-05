@@ -56,6 +56,32 @@ public:
   //! Finish and clean-up (caching data necessary for restart)
   virtual void finish() {}
 
+  //@{
+  /** Optional step-end hook.
+
+      The force evaluation (determine_acceleration_and_potential) runs
+      between the drift and the closing velocity kick, where the
+      positions are at the new time but the velocities are still half a
+      step behind.  A force that needs a synchronized phase space (for
+      example, to measure actions or energies) can instead use this
+      hook: EXP calls stepEnd() at every synchronized point, that is,
+      once after initialization and once at the end of every full step
+      (after the closing kick, before the output routines run), but
+      only if wantStepEnd(tnow) returns true.  The default is never, so
+      existing forces are not affected.
+
+      wantStepEnd() must return the same value on all MPI ranks (e.g.
+      decide from tnow only).  stepEnd() is called on all ranks and must
+      not change the particles.  On a GPU run, EXP copies the particles
+      from the device to the host before calling stepEnd(), but only at
+      the times when some force asks for the hook, so a force using it
+      needs no CUDA code of its own (and can declare itself cuda aware
+      to avoid the per-step copies of the force evaluation).
+  */
+  virtual bool wantStepEnd(double time) { return false; }
+  virtual void stepEnd() {}
+  //@}
+
   // #if HAVE_LIBCUDA==1
 #if HAVE_LIBCUDA==1
   //! Copy particles from device for non-cuda forces

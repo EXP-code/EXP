@@ -56,6 +56,7 @@ if(ENABLE_XDR AND TIRPC_FOUND)
 endif()
 
 add_library(EXPlib ${exp_SOURCES})
+add_dependencies(EXPlib exp_git_version)	# exp_git_version.h (parse.cc, OutHDF5.cc)
 set_target_properties(EXPlib PROPERTIES OUTPUT_NAME EXPlib)
 target_include_directories(EXPlib PUBLIC ${common_INCLUDE_DIRS})
 target_link_libraries(EXPlib PUBLIC ${common_LINKLIB})

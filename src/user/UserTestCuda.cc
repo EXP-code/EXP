@@ -99,6 +99,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxytestcuda { 
 public:
   proxytestcuda()
@@ -108,3 +110,5 @@ public:
 };
 
 static proxytestcuda p;
+
+} // namespace

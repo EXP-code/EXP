@@ -51,6 +51,9 @@ extern int nsteps;
 
 //! Number of gpu devices per node
 extern int ngpus;
+extern std::string gpu_assignment;
+extern int gpu_ordinal;
+extern bool gpu_allow_sharing;
 
 //! Number of steps between particle number reports (use 0 for none)
 extern int nreport;

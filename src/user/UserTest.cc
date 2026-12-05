@@ -55,6 +55,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxytest { 
 public:
   proxytest()
@@ -64,3 +66,5 @@ public:
 };
 
 static proxytest p;
+
+} // namespace

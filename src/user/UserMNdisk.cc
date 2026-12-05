@@ -194,6 +194,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxymndisk { 
 public:
   proxymndisk()
@@ -203,3 +205,5 @@ public:
 };
 
 static proxymndisk p;
+
+} // namespace

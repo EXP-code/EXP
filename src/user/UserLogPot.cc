@@ -125,6 +125,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxylogpot { 
 public:
   proxylogpot()
@@ -134,3 +136,5 @@ public:
 };
 
 static proxylogpot p;
+
+} // namespace

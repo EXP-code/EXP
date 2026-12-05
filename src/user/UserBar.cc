@@ -511,6 +511,8 @@ extern "C" {
   }
 }
 
+namespace {
+
 class proxybar { 
 public:
   proxybar()
@@ -520,3 +522,5 @@ public:
 };
 
 static proxybar p;
+
+} // namespace
