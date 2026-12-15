@@ -28,6 +28,7 @@ OutHDF5::valid_keys = {
   "nint",
   "nintsub",
   "nbeg",
+  "nend",
   "noids",
   "real4",
   "real8",
@@ -83,6 +84,11 @@ void OutHDF5::initialize()
       nbeg = Output::conf["nbeg"].as<int>();
     else
       nbeg = 0;
+
+    if (Output::conf["nend"])
+      nend = Output::conf["nend"].as<int>();
+    else
+      nend = std::numeric_limits<int>::max();
 
     if (Output::conf["real4"]) {
       real4 = Output::conf["real4"].as<bool>();
@@ -239,6 +245,8 @@ void OutHDF5::Run(int n, int mstep, bool last)
     if (restart && n==0) return;
     if (multistep>1 && mstep % nintsub !=0) return;
   }
+
+  if (nbeg>nend) return;
 
   std::chrono::high_resolution_clock::time_point beg, end;
   if (timer) beg = std::chrono::high_resolution_clock::now();
