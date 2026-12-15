@@ -8,7 +8,8 @@
     @param filename is the name of the output file
     @param nint is the number of steps between dumps
     @param nbeg is index of the first phase space %dump
-    @param nend is index of the first phase space %dump
+    @param tbegin is time of the first phase space %dump
+    @param tfinal is time of the final phase space %dump
     @param timer set to true turns on wall-clock timer for PS output
     @param gadget set to true for Gadget-4-type HDF5
     @param noids set to true turns off particle id writing
@@ -27,7 +28,8 @@ private:
   bool real4=true, real8=false, ids=true, gadget4=false, chkpt=false;
   bool overwrite=false, expconfig=true, allmeta=false, directory=true, timer;
   unsigned write_flags;
-  int nbeg, nend;
+  double tbegin, tfinal;
+  int nbeg;
   void initialize(void);
   std::vector<double> masses;
   std::vector<bool> multim;

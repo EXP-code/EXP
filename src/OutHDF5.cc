@@ -28,7 +28,8 @@ OutHDF5::valid_keys = {
   "nint",
   "nintsub",
   "nbeg",
-  "nend",
+  "tbegin",
+  "tfinal",
   "noids",
   "real4",
   "real8",
@@ -85,10 +86,15 @@ void OutHDF5::initialize()
     else
       nbeg = 0;
 
-    if (Output::conf["nend"])
-      nend = Output::conf["nend"].as<int>();
+    if (Output::conf["tbegin"])
+      tbegin = Output::conf["tbegin"].as<double>();
     else
-      nend = std::numeric_limits<int>::max();
+      tbegin = -std::numeric_limits<double>::max();
+
+    if (Output::conf["tfinal"])
+      tfinal = Output::conf["tfinal"].as<double>();
+    else
+      tfinal = std::numeric_limits<double>::max();
 
     if (Output::conf["real4"]) {
       real4 = Output::conf["real4"].as<bool>();
@@ -169,6 +175,18 @@ void OutHDF5::initialize()
     throw std::runtime_error("OutHDF5::initialize: error parsing YAML");
   }
 
+  // Key parameters for stdout
+  //
+  if (myid==0) {
+    std::cout << "---- OutHDF5: filename=" << filename
+	      << ", nint=" << nint
+	      << ", nintsub=" << nintsub
+	      << ", nbeg=" << nbeg
+	      << ", tbegin=" << tbegin
+	      << ", tfinal=" << tfinal
+	      << ", directory="<< directory
+	      << std::endl;
+  }
 
   // Determine last file
   // 
@@ -246,7 +264,7 @@ void OutHDF5::Run(int n, int mstep, bool last)
     if (multistep>1 && mstep % nintsub !=0) return;
   }
 
-  if (nbeg>nend) return;
+  if (tbegin>tnow or tfinal<tnow) return;
 
   std::chrono::high_resolution_clock::time_point beg, end;
   if (timer) beg = std::chrono::high_resolution_clock::now();
