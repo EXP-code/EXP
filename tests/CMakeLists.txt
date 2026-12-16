@@ -337,3 +337,21 @@ add_test(NAME scriptTest
   WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
 
 set_tests_properties(scriptTest PROPERTIES LABELS "quick")
+
+# Prefer this build over older installations on the caller's library path.
+# CTest prepends at run time, preserving paths needed by external dependencies.
+if(UNIX)
+  if(APPLE)
+    set(exp_library_path DYLD_LIBRARY_PATH)
+  else()
+    set(exp_library_path LD_LIBRARY_PATH)
+  endif()
+
+  get_property(exp_tests DIRECTORY PROPERTY TESTS)
+  foreach(lib IN ITEMS yaml-cpp exputil expui EXPlib)
+    if(TARGET ${lib})
+      set_property(TEST ${exp_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+        "${exp_library_path}=path_list_prepend:$<TARGET_FILE_DIR:${lib}>")
+    endif()
+  endforeach()
+endif()
