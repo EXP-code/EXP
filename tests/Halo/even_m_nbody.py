@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 
-def run(directory, even, particles):
+def run(directory, even, particles, command, *, cuda=False):
     directory.mkdir()
     np.savetxt(directory / "halo.bods", particles, comments="",
                header=f"{len(particles)} 0 0")
@@ -20,7 +20,7 @@ Global:
   runtag: even
   nsteps: 1
   multistep: 0
-  cuda: off
+  cuda: {"on" if cuda else "off"}
 Components:
   - name: halo
     parameters: {{nlevel: 1, indexing: true}}
@@ -41,21 +41,33 @@ Output:
   - id: outascii
     parameters: {{nint: 1, name: halo, accel: true}}
 """)
-    subprocess.run([*sys.argv[1:], "config.yml"], cwd=directory, check=True)
+    result = subprocess.run([*command, "config.yml"], cwd=directory,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    (directory / "exp.log").write_bytes(result.stdout)
+    if result.returncode or (cuda and b"Component <halo>: on CUDA device" not in result.stdout):
+        print(result.stdout.decode(errors="replace"), file=sys.stderr)
+        result.check_returncode()
+        raise RuntimeError("No CUDA initialization for halo. Check the build and device.")
     output = np.loadtxt(directory / "OUTASC.even.00000", skiprows=2)
     if output.shape != (len(particles), 13):
         raise ValueError(f"Unexpected particle output shape {output.shape}")
+    if not np.isfinite(output).all() or len(np.unique(output[:, 0])) != len(particles):
+        raise ValueError("Nonfinite particle data or duplicate particle IDs")
     return output[output[:, 0].argsort(), 8:12]  # acceleration and potential
 
 
-if __name__ == "__main__":
+def paired_halo():
     # Rotation by pi cancels odd orders while retaining non-axisymmetric forces.
     positions = np.random.default_rng(232).normal(scale=0.1, size=(64, 3))
     paired = np.vstack([positions, positions * [-1, -1, 1]])
-    particles = np.column_stack([np.full(128, 1 / 128), paired, np.zeros_like(paired)])
+    return np.column_stack([np.full(128, 1 / 128), paired, np.zeros_like(paired)])
+
+
+if __name__ == "__main__":
+    particles = paired_halo()
     with TemporaryDirectory() as tmp:
-        plain = run(Path(tmp) / "plain", "false", particles)
-        even = run(Path(tmp) / "even", "true", particles)
+        plain = run(Path(tmp) / "plain", "false", particles, sys.argv[1:])
+        even = run(Path(tmp) / "even", "true", particles, sys.argv[1:])
         if not np.any(plain[:, :3]):
             raise ValueError("Expected nonzero initial accelerations")
         # OutAscii writes six significant digits.
