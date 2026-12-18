@@ -595,8 +595,15 @@ forceKernel(dArray<cudaParticle> P, dArray<int> I, dArray<cuFP_t> coef,
 	//
 	for (int m=0; m<=l; m++) {
 	  
-	  if (sphEVEN_M and (m/2)*2 != m) continue;
-	  if (sphM0only and m != 0      ) continue;
+	  if (sphM0only and m != 0) break;
+
+	  // Advance through every order, including those excluded by EVEN_M.
+	  if (m > 0) {
+	    const cuFP_t prevCos = ccos;
+	    ccos = prevCos * cosp - ssin * sinp;
+	    ssin = ssin * cosp + prevCos * sinp;
+	  }
+	  if (sphEVEN_M and m%2) continue;
 
 	  int pindx = Ilm(l, m);
 
@@ -734,14 +741,6 @@ forceKernel(dArray<cudaParticle> P, dArray<int> I, dArray<cuFP_t> coef,
 	    pott += fac2 * Plm2 * ( pp_c*ccos + pp_s*ssin);
 	    potp += fac2 * Plm1 * (-pp_c*ssin + pp_s*ccos)*m;
 	  }
-
-	  // Trig recursion to squeeze avoid internal FP fct call
-	  //
-	  cuFP_t cosM = ccos;
-	  cuFP_t sinM = ssin;
-
-	  ccos = cosM * cosp - sinM * sinp;
-	  ssin = sinM * cosp + cosM * sinp;
 
 	} // END: m loop
 

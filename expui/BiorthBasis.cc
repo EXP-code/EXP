@@ -767,7 +767,7 @@ namespace BasisClasses
       for (int m=0, moffset=0; m<=l; m++) {
 	
 	if (M0_only and m) continue;
-	if (EVEN_M and m%2) continue;
+	if (EVEN_M and m%2) { moffset += 2; continue; }
 	
 	fac1 = factorial(l, m);
 	if (m==0) {
@@ -889,7 +889,7 @@ namespace BasisClasses
       for (int m=0, moffset=0; m<=l; m++) {
 	
 	if (M0_only and m) continue;
-	if (EVEN_M and m%2) continue;
+	if (EVEN_M and m%2) { moffset += 2; continue; }
 	
 	// Spherical harmonic prefactor
 	fac1 = factorial(l, m);

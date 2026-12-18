@@ -37,6 +37,13 @@ if(ENABLE_PYEXP)
     ${PYTHON_EXECUTABLE} sph_basis.py
     WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/Halo")
 
+  add_test(NAME pyexpEvenMTest
+    COMMAND ${CMAKE_COMMAND} -E env
+    PYTHONPATH=${CMAKE_BINARY_DIR}/pyEXP:$ENV{PYTHONPATH}
+    ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/Halo/even_m.py)
+
+  set_tests_properties(pyexpEvenMTest PROPERTIES LABELS "quick")
+
   # Make a cylindrical basis using pyEXP
   add_test(NAME pyexpCylBasisTest
     COMMAND ${CMAKE_COMMAND} -E env
@@ -70,6 +77,13 @@ endif()
 # Is EXP configured for the N-body code? If yes, run N-body tests...
 #
 if(ENABLE_NBODY)
+  if(ENABLE_PYEXP)
+    add_test(NAME expEvenMTest
+      COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/Halo/even_m_nbody.py
+              ${EXP_MPI_LAUNCH} ${CMAKE_BINARY_DIR}/src/exp)
+    set_tests_properties(expEvenMTest PROPERTIES LABELS "quick" TIMEOUT 120)
+  endif()
+
   # Check that exp executes; does not test any functionality
   add_test(NAME expExecuteTest
     COMMAND ${EXP_MPI_LAUNCH} ${CMAKE_BINARY_DIR}/src/exp -v)
