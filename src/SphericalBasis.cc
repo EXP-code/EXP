@@ -1594,7 +1594,7 @@ void * SphericalBasis::determine_acceleration_and_potential_thread(void * arg)
 	  double facD = factorial(l, m) * dlegs[id](l, m) * mfactor;
 
 				// Suppress odd M terms?
-	  if (EVEN_M && (m/2)*2 != m) continue;
+	  if (EVEN_M and m%2) { moffset += 2; continue; }
 
 				// Suppress all asymmetric terms
 	  if (M0_only and m!=0) continue;
