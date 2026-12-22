@@ -16,7 +16,7 @@ int nscale = 20;		// Number of steps between rescaling
 				// GPU assignment: "auto" (default), "task", or "node"
 std::string gpu_assignment = "auto";
 int gpu_ordinal = 0;		// Visible CUDA ordinal in task mode
-bool gpu_allow_sharing = true;	// Permit sharing in auto mode
+bool gpu_allow_sharing = false;	// Permit sharing in auto mode
 int nbalance = 0;		// Steps between load balancing
 int nreport = 0;		// Steps between particle reporting
 double dbthresh = 0.05;		// Load balancing threshold (5% by default)
