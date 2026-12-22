@@ -13,6 +13,7 @@
 #include <sys/types.h>
 #include <unistd.h>		// For getpid
 
+#include "GpuAssignment.H"
 #include "expand.H"
 #include "ExternalCollection.H"
 #include "OutputContainer.H"
@@ -194,7 +195,6 @@ void initialize_cuda()
 
     const auto rank = std::find(siblingList.begin(), siblingList.end(), myid);
     const auto localRank = rank - siblingList.begin();
-    const int totalCount = std::max(deviceCount, ngpus);
     const char* visibleDevices = std::getenv("CUDA_VISIBLE_DEVICES");
 
     std::ostringstream diagnostic;
@@ -202,7 +202,7 @@ void initialize_cuda()
 	       << ", node-local rank=" << localRank << "/" << siblingList.size()
 	       << ", visible CUDA devices=" << deviceCount
 	       << ", gpu_assignment=" << gpu_assignment
-	       << ", ngpus=" << ngpus << ", CUDA_VISIBLE_DEVICES=";
+	       << ", CUDA_VISIBLE_DEVICES=";
     if (visibleDevices) diagnostic << '"' << visibleDevices << '"';
     else diagnostic << "<unset>";
 
@@ -214,70 +214,77 @@ void initialize_cuda()
       throw GenericError("Could not assign a CUDA device on " + context,
 			 __FILE__, __LINE__, 1000, true);
 
-    std::string selectedUuid;
-    MPI_Comm nodeComm = MPI_COMM_NULL;
-    if (gpu_assignment != "auto")
-      MPI_Comm_split(MPI_COMM_WORLD, siblingList.front(), myid, &nodeComm);
+    const bool task = gpu_assignment == "task";
+    if (task && gpu_ordinal >= deviceCount)
+      throw GenericError("gpu_ordinal " + std::to_string(gpu_ordinal) +
+                         " is outside the visible device list on " + context,
+                         __FILE__, __LINE__, 1000, true);
 
-    if (gpu_assignment == "task") {
-      if (gpu_ordinal >= deviceCount)
-	throw GenericError("gpu_ordinal " + std::to_string(gpu_ordinal) +
-			   " is outside the visible device list on " + context,
-			   __FILE__, __LINE__, 1000, true);
-      cudaGlobalDevice = gpu_ordinal;
-      selectedUuid = gpuUuid(cudaGlobalDevice, context);
-      std::string selectedByRank(gpuUuidLength * siblingList.size(), '\0');
-      MPI_Allgather(selectedUuid.data(), gpuUuidLength, MPI_CHAR,
-		    selectedByRank.data(), gpuUuidLength, MPI_CHAR, nodeComm);
-      if (localRank == 0) {
-	std::map<std::string, std::vector<int>> ranksByUuid;
-	for (std::size_t i = 0; i < siblingList.size(); ++i)
-	  ranksByUuid[selectedByRank.substr(i * gpuUuidLength, gpuUuidLength)]
-	    .push_back(siblingList[i]);
-	for (const auto& [uuid, ranks] : ranksByUuid) {
-	  if (ranks.size() < 2) continue;
-	  std::ostringstream warning;
-	  warning << "---- CUDA task assignment on [" << processor_name
-		  << "]: GPU UUID " << uuid << " is shared by ranks";
-	  for (int sharedRank : ranks) warning << ' ' << sharedRank;
-	  std::cerr << warning.str() << std::endl;
-	}
+    // In task mode the user has already selected a single candidate.
+    std::string local;
+    if (task) local = gpuUuid(gpu_ordinal, context);
+    else for (int i = 0; i < deviceCount; ++i) local += gpuUuid(i, context);
+
+    MPI_Comm nodeComm;
+    MPI_Comm_split(MPI_COMM_WORLD, siblingList.front(), myid, &nodeComm);
+    const int bytes = local.size();
+    std::vector<int> counts(siblingList.size()), offsets(siblingList.size());
+    MPI_Allgather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, nodeComm);
+    for (std::size_t i = 1; i < counts.size(); ++i)
+      offsets[i] = offsets[i-1] + counts[i-1];
+    std::string all(offsets.back() + counts.back(), '\0');
+    MPI_Allgatherv(local.data(), bytes, MPI_CHAR, all.data(), counts.data(),
+                   offsets.data(), MPI_CHAR, nodeComm);
+    MPI_Comm_free(&nodeComm);
+
+    exp_gpu::Visibility visible(counts.size());
+    for (std::size_t i = 0; i < counts.size(); ++i)
+      for (int j = 0; j < counts[i]; j += gpuUuidLength)
+        visible[i].push_back(all.substr(offsets[i] + j, gpuUuidLength));
+
+    std::vector<std::string> selected;
+    if (gpu_assignment == "auto") {
+      selected = exp_gpu::assign(visible, gpu_allow_sharing);
+      if (selected.empty())
+        throw GenericError("No distinct GPU assignment is possible on " + context +
+                           ". Check task binding or set gpu_allow_sharing: true",
+                           __FILE__, __LINE__, 1000, true);
+    } else {
+      for (std::size_t i = 0; i < visible.size(); ++i) {
+        if (!task && visible[i] != visible.front())
+          throw GenericError("Node assignment requires identical ordered GPU UUID lists on " +
+                             context + ". Use gpu_assignment: auto for differing lists",
+                             __FILE__, __LINE__, 1000, true);
+        selected.push_back(visible[i][i % visible[i].size()]);
       }
-    } else if (gpu_assignment == "node") {
-      std::string visibleUuids;
-      for (int ordinal = 0; ordinal < deviceCount; ++ordinal)
-	visibleUuids += gpuUuid(ordinal, context);
-      int rootListLength = visibleUuids.size();
-      MPI_Bcast(&rootListLength, 1, MPI_INT, 0, nodeComm);
-      std::string rootUuids = visibleUuids;
-      rootUuids.resize(rootListLength);
-      MPI_Bcast(rootUuids.data(), rootListLength, MPI_CHAR, 0, nodeComm);
-      if (visibleUuids != rootUuids)
-	throw GenericError("Node assignment requires identical ordered GPU UUID lists. " +
-			   context + " differs from rank " + std::to_string(siblingList.front()) +
-			   ". Use gpu_assignment: task for per-task GPU binding",
-			   __FILE__, __LINE__, 1000, true);
-      if (!gpu_allow_sharing && siblingList.size() > static_cast<std::size_t>(deviceCount))
-	throw GenericError("More ranks than visible GPUs on " + context +
-			   ". Set gpu_allow_sharing: true to allow round-robin GPU sharing",
-			   __FILE__, __LINE__, 1000, true);
-      cudaGlobalDevice = localRank % deviceCount;
-      selectedUuid = visibleUuids.substr(cudaGlobalDevice * gpuUuidLength, gpuUuidLength);
-    } else if (deviceCount == 1) {
-      // A task with one visible GPU always addresses it as device 0.
-      cudaGlobalDevice = 0;
-    } else if (localRank < totalCount) {
-      cudaGlobalDevice = localRank % deviceCount;
+      if (!task && !gpu_allow_sharing && visible.size() > visible.front().size())
+        throw GenericError("More ranks than visible GPUs on " + context +
+                           ". Set gpu_allow_sharing: true to allow round-robin GPU sharing",
+                           __FILE__, __LINE__, 1000, true);
     }
 
-    if (nodeComm != MPI_COMM_NULL) MPI_Comm_free(&nodeComm);
-    if (cudaGlobalDevice < 0) {
-      // Other ranks may already be entering the collective CUDA error check.
-      throw GenericError("Could not assign a CUDA device on " + diagnostic.str(),
-			 __FILE__, __LINE__, 1000, true);
+    if (localRank == 0) {
+      std::map<std::string, std::vector<int>> ranksByUuid;
+      for (std::size_t i = 0; i < selected.size(); ++i)
+        ranksByUuid[selected[i]].push_back(siblingList[i]);
+      std::ostringstream summary;
+      summary << "---- CUDA placement on [" << processor_name << "]";
+      for (const auto& [uuid, ranks] : ranksByUuid) {
+        summary << "\n  GPU UUID " << uuid;
+        if (ranks.size() > 1)
+          summary << " WARNING: shared by " << ranks.size() << " MPI ranks:";
+        else
+          summary << " rank";
+        for (int rank : ranks) summary << ' ' << rank;
+      }
+      const bool sharing = ranksByUuid.size() < selected.size();
+      (sharing ? std::cerr : std::cout) << summary.str() << std::endl;
     }
 
-    if (selectedUuid.empty()) selectedUuid = gpuUuid(cudaGlobalDevice, context);
+    const auto& selectedUuid = selected[localRank];
+    const auto& devices = visible[localRank];
+    cudaGlobalDevice = task ? gpu_ordinal :
+      std::find(devices.begin(), devices.end(), selectedUuid) - devices.begin();
     std::cout << "---- Process <" << pid << ">: CUDA assignment on "
 	      << context << ", selected ordinal=" << cudaGlobalDevice
 	      << ", GPU UUID=" << selectedUuid

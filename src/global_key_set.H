@@ -2,7 +2,6 @@ const std::set<std::string>
 global_valid_keys = {
   "nsteps",
   "nthrds",
-  "ngpus",
   "gpu_assignment",
   "gpu_ordinal",
   "gpu_allow_sharing",

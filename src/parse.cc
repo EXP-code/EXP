@@ -89,7 +89,6 @@ void initialize(void)
 
     if (_G["nsteps"])	     nsteps     = _G["nsteps"].as<int>();
     if (_G["nthrds"])	     nthrds     = std::max<int>(1, _G["nthrds"].as<int>());
-    if (_G["ngpus"])	     ngpus      = _G["ngpus"].as<int>();
     if (_G["gpu_assignment"]) gpu_assignment = _G["gpu_assignment"].as<std::string>();
     if (_G["gpu_ordinal"]) gpu_ordinal = _G["gpu_ordinal"].as<int>();
     if (_G["gpu_allow_sharing"]) gpu_allow_sharing = _G["gpu_allow_sharing"].as<bool>();
@@ -350,7 +349,6 @@ void update_parm()
 
     if (not conf["nsteps"])        conf["nsteps"]      = nsteps;
     if (not conf["nthrds"])        conf["nthrds"]      = nthrds;
-    if (not conf["ngpus"])         conf["ngpus"]       = ngpus;
     if (not conf["gpu_assignment"]) conf["gpu_assignment"] = gpu_assignment;
     if (not conf["gpu_ordinal"]) conf["gpu_ordinal"] = gpu_ordinal;
     if (not conf["gpu_allow_sharing"]) conf["gpu_allow_sharing"] = gpu_allow_sharing;
