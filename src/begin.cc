@@ -214,13 +214,15 @@ void initialize_cuda()
       throw GenericError("Could not assign a CUDA device on " + context,
 			 __FILE__, __LINE__, 1000, true);
 
+    // Sanity check: if the user requested a specific ordinal, make
+    // sure it is within the visible device list.
     const bool task = gpu_assignment == "task";
     if (task && gpu_ordinal >= deviceCount)
       throw GenericError("gpu_ordinal " + std::to_string(gpu_ordinal) +
                          " is outside the visible device list on " + context,
                          __FILE__, __LINE__, 1000, true);
 
-    // In task mode the user has already selected a single candidate.
+    // In task mode, the user has already selected a single candidate.
     std::string local;
     if (task) local = gpuUuid(gpu_ordinal, context);
     else for (int i = 0; i < deviceCount; ++i) local += gpuUuid(i, context);
