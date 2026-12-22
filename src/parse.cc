@@ -92,8 +92,15 @@ void initialize(void)
     if (_G["gpu_assignment"]) gpu_assignment = _G["gpu_assignment"].as<std::string>();
     if (_G["gpu_ordinal"]) gpu_ordinal = _G["gpu_ordinal"].as<int>();
     if (_G["gpu_allow_sharing"]) gpu_allow_sharing = _G["gpu_allow_sharing"].as<bool>();
-    if (gpu_assignment != "auto" && gpu_assignment != "task" && gpu_assignment != "node")
-      throw EXPException("Configuration error", "gpu_assignment must be auto, task, or node",
+    if (gpu_assignment == "node") {
+      if (myid == 0)
+        std::cerr << "Warning: gpu_assignment: node is deprecated and now uses auto. "
+                  << "Please use gpu_assignment: auto in future configurations." << std::endl;
+      gpu_assignment = "auto";
+      _G["gpu_assignment"] = gpu_assignment;
+    }
+    if (gpu_assignment != "auto" && gpu_assignment != "task")
+      throw EXPException("Configuration error", "gpu_assignment must be auto or task (node is a deprecated alias for auto)",
 			 __FILE__, __LINE__);
     if (gpu_ordinal < 0)
       throw EXPException("Configuration error", "gpu_ordinal must be nonnegative",

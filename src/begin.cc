@@ -243,23 +243,13 @@ void initialize_cuda()
         visible[i].push_back(all.substr(offsets[i] + j, gpuUuidLength));
 
     std::vector<std::string> selected;
-    if (gpu_assignment == "auto") {
+    if (task) {
+      for (const auto& devices : visible) selected.push_back(devices.front());
+    } else {
       selected = exp_gpu::assign(visible, gpu_allow_sharing);
       if (selected.empty())
         throw GenericError("No distinct GPU assignment is possible on " + context +
                            ". Check task binding or set gpu_allow_sharing: true",
-                           __FILE__, __LINE__, 1000, true);
-    } else {
-      for (std::size_t i = 0; i < visible.size(); ++i) {
-        if (!task && visible[i] != visible.front())
-          throw GenericError("Node assignment requires identical ordered GPU UUID lists on " +
-                             context + ". Use gpu_assignment: auto for differing lists",
-                             __FILE__, __LINE__, 1000, true);
-        selected.push_back(visible[i][i % visible[i].size()]);
-      }
-      if (!task && !gpu_allow_sharing && visible.size() > visible.front().size())
-        throw GenericError("More ranks than visible GPUs on " + context +
-                           ". Set gpu_allow_sharing: true to allow round-robin GPU sharing",
                            __FILE__, __LINE__, 1000, true);
     }
 
