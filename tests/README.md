@@ -10,6 +10,12 @@ all.
 Please run the tests from your build directory using the `make test`
 or `ctest` command.  The `make test` will run all tests.
 
+Build the test targets before running CTest. No installation is needed.
+On Linux and macOS, CTest puts the build directories for EXP and the
+bundled yaml-cpp ahead of installed libraries in the test environment.
+This preserves your search paths for external dependencies. Running
+`exp` or Python directly still uses your shell's library search path.
+
 You may perform a specific test by name using the `ctest -R` option.
 For example, the trivial execute test for `exp` can be performed as
 
