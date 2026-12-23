@@ -1,5 +1,8 @@
 include(CTest)
 
+add_executable(test_gpu_assignment gpu_assignment.cc)
+add_test(NAME gpu_assignment COMMAND test_gpu_assignment)
+
 set(CTEST_OUTPUT_ON_FAILURE ON)
 
 option(ENABLE_HDF5_IC_TESTS "Enable HDF5 initial-condition schema tests when h5py is available" ON)

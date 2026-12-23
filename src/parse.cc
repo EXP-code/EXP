@@ -89,12 +89,18 @@ void initialize(void)
 
     if (_G["nsteps"])	     nsteps     = _G["nsteps"].as<int>();
     if (_G["nthrds"])	     nthrds     = std::max<int>(1, _G["nthrds"].as<int>());
-    if (_G["ngpus"])	     ngpus      = _G["ngpus"].as<int>();
     if (_G["gpu_assignment"]) gpu_assignment = _G["gpu_assignment"].as<std::string>();
     if (_G["gpu_ordinal"]) gpu_ordinal = _G["gpu_ordinal"].as<int>();
     if (_G["gpu_allow_sharing"]) gpu_allow_sharing = _G["gpu_allow_sharing"].as<bool>();
-    if (gpu_assignment != "auto" && gpu_assignment != "task" && gpu_assignment != "node")
-      throw EXPException("Configuration error", "gpu_assignment must be auto, task, or node",
+    if (gpu_assignment == "node") {
+      if (myid == 0)
+        std::cerr << "Warning: gpu_assignment: node is deprecated and now uses auto. "
+                  << "Please use gpu_assignment: auto in future configurations." << std::endl;
+      gpu_assignment = "auto";
+      _G["gpu_assignment"] = gpu_assignment;
+    }
+    if (gpu_assignment != "auto" && gpu_assignment != "task")
+      throw EXPException("Configuration error", "gpu_assignment must be auto or task (node is a deprecated alias for auto)",
 			 __FILE__, __LINE__);
     if (gpu_ordinal < 0)
       throw EXPException("Configuration error", "gpu_ordinal must be nonnegative",
@@ -350,7 +356,6 @@ void update_parm()
 
     if (not conf["nsteps"])        conf["nsteps"]      = nsteps;
     if (not conf["nthrds"])        conf["nthrds"]      = nthrds;
-    if (not conf["ngpus"])         conf["ngpus"]       = ngpus;
     if (not conf["gpu_assignment"]) conf["gpu_assignment"] = gpu_assignment;
     if (not conf["gpu_ordinal"]) conf["gpu_ordinal"] = gpu_ordinal;
     if (not conf["gpu_allow_sharing"]) conf["gpu_allow_sharing"] = gpu_allow_sharing;

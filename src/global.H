@@ -49,8 +49,7 @@ extern bool traceback;
 //! Maximum number of steps to execute
 extern int nsteps;
 
-//! Number of gpu devices per node
-extern int ngpus;
+//! CUDA device placement policy
 extern std::string gpu_assignment;
 extern int gpu_ordinal;
 extern bool gpu_allow_sharing;
